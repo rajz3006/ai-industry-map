@@ -86,4 +86,4 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done · ❌ blocked (add a no
 |---|---|---|---|
 | 4.1 | Add an Upstash Redis store to the Vercel project (injects `KV_REST_API_*`) | ✅ | Store `aimap-kv` provisioned and connected to Production; KV_REST_API_URL / KV_REST_API_TOKEN injected. Not yet exercised by the app (needs a deploy) |
 | 4.2 | Set `SESSION_SECRET` and `ADMIN_EMAIL` in Vercel | ✅ | `SESSION_SECRET` (random, 64 chars) set as a sensitive Production variable. `ADMIN_EMAIL` not set: admin signs in with the existing `ADMIN_USERNAME`. Preview deployments have no secret, so they refuse all sign-ins |
-| 4.3 | Review, commit, deploy | ⬜ | |
+| 4.3 | Review, commit, deploy | ✅ | Committed (8553385 + .vercelignore fix) on feat/rbac-auth, deployed to myaiprobe.vercel.app on 2026-11-16. Live smoke test passed: sign-up, session, role limits, login; Upstash persistence confirmed. Not pushed to GitHub, not merged to main |
