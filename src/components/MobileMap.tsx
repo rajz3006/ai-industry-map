@@ -16,6 +16,15 @@ export default function MobileMap({
   quotes: QuoteMap;
   earnings: EarningsMap;
 }) {
+  // On a phone the company details (the dossier) render below the whole list, so a tap would
+  // appear to do nothing. Select, then bring the details into view.
+  function openCompany(id: string) {
+    onSelect(id);
+    requestAnimationFrame(() => {
+      document.getElementById("dossier")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
   return (
     <div id="mobileMap" className="mobile-map">
       {columns.map((col, i) => (
@@ -36,7 +45,7 @@ export default function MobileMap({
               const dir = changeDirection(pct);
               const earn = us ? earningsLabel(nextEarningsDate(earnings, () => us.symbol)) : null;
               return (
-                <button key={id} className="entity-btn" onClick={() => onSelect(id)}>
+                <button key={id} className="entity-btn" onClick={() => openCompany(id)}>
                   <b>{n.name}</b>
                   <small>{n.sub}</small>
                   {symbol && (

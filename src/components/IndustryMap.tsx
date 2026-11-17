@@ -169,6 +169,12 @@ function EntitledApp() {
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [alertSymbol, setAlertSymbol] = useState<string | null>(null);
 
+  // The tab row scrolls sideways on phones: keep the active tab in view when it changes
+  // (e.g. a jump to The Map from another tab), otherwise it can sit off-screen.
+  useEffect(() => {
+    document.querySelector(".tabs .tab.active")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [view]);
+
   // Escape closes the topmost overlay first (alerts panel, then stock drawer).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

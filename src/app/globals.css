@@ -4757,3 +4757,54 @@ table.ev-table {
     padding: 20px;
   }
 }
+
+/* Phones: eleven tabs cannot fit in one row. Let the row scroll sideways instead of overflowing
+   the page (which used to widen the whole layout and hide every tab after the sixth). */
+@media (max-width: 700px) {
+  /* The toolbar stacks to ~200px on a phone (tabs, refresh, alerts, theme, user, search); pinned
+     to the top it covered a quarter of the screen and hid headings that content scrolled to. */
+  .toolbar {
+    position: static;
+  }
+  .toolbar-left > .tabs {
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .toolbar-left > .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tabs .tab {
+    flex: 0 0 auto;
+    padding: 9px 12px;
+    white-space: nowrap;
+  }
+  #dossier {
+    scroll-margin-top: 12px;
+  }
+  /* A bare 1fr column will not shrink below its widest child (the legend row), which pushed the
+     whole map section a few dozen px past the screen edge. */
+  .map-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .legend {
+    flex-wrap: wrap;
+  }
+  /* Company news header: title + "updated …" + Refresh would not fit on one line. */
+  .news-head {
+    flex-wrap: wrap;
+  }
+  .news-head-actions {
+    flex-wrap: wrap;
+  }
+  /* In the stacked (column) layout the chart's "flex: 1 1 380px" turned into a 380px HEIGHT, and
+     its aspect ratio then made it ~1350px wide, stretching the whole Daily movers page. */
+  .mv-trend-svg {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+    height: 150px;
+  }
+}

@@ -25,14 +25,14 @@ export default function Dossier({
 }) {
   if (!selected) {
     return (
-      <aside className="dossier" aria-live="polite">
+      <aside id="dossier" className="dossier" aria-live="polite">
         <p className="empty">Select a company to isolate its incoming and outgoing links.</p>
       </aside>
     );
   }
 
   const n = nodeById[selected];
-  if (!n) return <aside className="dossier" aria-live="polite" />;
+  if (!n) return <aside id="dossier" className="dossier" aria-live="polite" />;
 
   const connected = edges.filter((e) => e.from === selected || e.to === selected);
   const src = sources[n.src];
@@ -85,7 +85,7 @@ export default function Dossier({
   }
 
   return (
-    <aside className="dossier" aria-live="polite">
+    <aside id="dossier" className="dossier" aria-live="polite">
       <div className="eyebrow">{n.layer}</div>
       <h2>{n.name}</h2>
       <p className="desc">{n.desc}</p>
