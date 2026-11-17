@@ -6,10 +6,14 @@ import { allUSSymbols } from "@/data/tickers";
 import { useQuotes } from "@/hooks/useQuotes";
 import { useEarnings } from "@/hooks/useEarnings";
 import { usePriceAlerts, describeAlert } from "@/hooks/usePriceAlerts";
-import { POLL_OPTIONS, usePollingInterval } from "@/hooks/usePollingInterval";
-import { useTheme } from "@/hooks/useTheme";
+import { usePollingInterval } from "@/hooks/usePollingInterval";
+import { useTheme, type Theme } from "@/hooks/useTheme";
 import { useNowTick } from "@/hooks/useNowTick";
-import { formatPollLabel, formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
+import { refreshLabel } from "@/lib/auth/tabs";
+import type { TabKey } from "@/lib/auth/types";
+import { useSession } from "./SessionProvider";
+import UserMenu from "./UserMenu";
 import NetworkGraph from "./NetworkGraph";
 import MobileMap from "./MobileMap";
 import Dossier from "./Dossier";
@@ -56,12 +60,111 @@ const TABS: TabDef[] = [
   { kind: "single", view: "catalyst", label: "Catalyst Radar" },
 ];
 
+/** The permission key that covers a view: the two AI Overview sub-views share `overview`;
+ * every other view's name is its key. */
+function tabKeyForView(view: View): TabKey {
+  return view === "loops" || view === "risks" ? "overview" : view;
+}
+
+function tabVisible(tab: TabDef, tabs: readonly TabKey[]): boolean {
+  return tabs.includes(tab.kind === "single" ? tabKeyForView(tab.view) : "overview");
+}
+
+/** First view, in toolbar order, that the user is entitled to — null when they have none. */
+function firstEntitledView(tabs: readonly TabKey[]): View | null {
+  const first = TABS.find((t) => tabVisible(t, tabs));
+  if (!first) return null;
+  return first.kind === "single" ? first.view : first.defaultView;
+}
+
 export default function IndustryMap() {
-  const [view, setView] = useState<View>("network");
+  const { tabs } = useSession();
+  // Nothing mounts — and so nothing fetches — for a user with no tabs at all.
+  if (firstEntitledView(tabs) === null) return <NoAccess />;
+  return <EntitledApp />;
+}
+
+/** Shown when the admin has not granted this account (or its role) any tab. */
+function NoAccess() {
+  const [theme, setTheme] = useTheme();
+  return (
+    <main className="wrap">
+      <section className="mast">
+        <div>
+          <p className="edition">
+            <span className="pulse" />
+            Investigative map · live pricing via Finnhub
+          </p>
+          <h1>The AI industry, mapped and priced</h1>
+        </div>
+      </section>
+      <nav className="toolbar" aria-label="Account controls">
+        <div className="toolbar-left">
+          <ThemeToggle theme={theme} setTheme={setTheme} />
+          <UserMenu />
+        </div>
+      </nav>
+      <section className="no-access" role="status">
+        <h2>Nothing has been shared with your account yet</h2>
+        <p>
+          You are signed in, but no part of the app is switched on for your account. Ask the owner for access —
+          this page updates by itself once they grant it.
+        </p>
+      </section>
+    </main>
+  );
+}
+
+function ThemeToggle({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => void }) {
+  return (
+    <button
+      className="theme-toggle"
+      onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+      aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+      title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+    >
+      {theme === "dark" ? (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="4.5" stroke="currentColor" strokeWidth="2" />
+          <path
+            d="M12 2.5v2.4M12 19.1v2.4M21.5 12h-2.4M4.9 12H2.5M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M20.5 14.7A8.5 8.5 0 1 1 9.3 3.5a7 7 0 0 0 11.2 11.2Z"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+      <span>{theme === "dark" ? "Dark" : "Light"}</span>
+    </button>
+  );
+}
+
+function EntitledApp() {
+  const { tabs } = useSession();
+  // The server passes the session in, so server HTML and first client render agree on this.
+  const [requestedView, setView] = useState<View>(() => firstEntitledView(tabs) ?? "network");
+  // Entitlements can change while the page is open (SessionProvider re-reads them). Deriving the
+  // shown view on every render — rather than correcting state in an effect — means a view the
+  // user just lost is never rendered, not even for one frame.
+  const view: View = tabs.includes(tabKeyForView(requestedView))
+    ? requestedView
+    : (firstEntitledView(tabs) ?? requestedView); // IndustryMap guarantees at least one entitled view
+  const canOpenMap = tabs.includes("network");
+  const visibleTabs = TABS.filter((t) => tabVisible(t, tabs));
   const [selected, setSelected] = useState<string | null>("apple");
   const [search, setSearch] = useState("");
   const [stockSymbol, setStockSymbol] = useState<string | null>(null);
-  const [pollMs, setPollMs] = usePollingInterval();
+  // Admin-set, app-wide; follows the session when the admin changes it.
+  const pollMs = usePollingInterval();
   const [theme, setTheme] = useTheme();
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [alertSymbol, setAlertSymbol] = useState<string | null>(null);
@@ -92,7 +195,10 @@ export default function IndustryMap() {
   // User-created, browser-local price alerts, evaluated against the shared quote poll.
   const alertApi = usePriceAlerts(quotes);
 
+  // Children call this from "open in dependency graph" links. They hide/disable those links
+  // without the Map tab (useHasTab("network")); the check here is the backstop.
   function selectNode(id: string) {
+    if (!canOpenMap) return;
     setSelected(id);
     setView("network");
   }
@@ -131,7 +237,7 @@ export default function IndustryMap() {
       <nav className="toolbar" aria-label="Map view controls">
         <div className="toolbar-left">
           <div className="tabs">
-            {TABS.map((t) =>
+            {visibleTabs.map((t) =>
               t.kind === "single" ? (
                 <button
                   key={t.view}
@@ -151,20 +257,9 @@ export default function IndustryMap() {
               )
             )}
           </div>
-          <label className="poll-select">
-            <span className="sr-only">Live price refresh interval</span>
-            <select
-              value={pollMs}
-              onChange={(e) => setPollMs(Number(e.target.value))}
-              aria-label="Live price refresh interval"
-            >
-              {POLL_OPTIONS.map((o) => (
-                <option key={o.ms} value={o.ms}>
-                  Refresh: {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <span className="poll-label" title="Set by the site owner for everyone">
+            Refresh: {refreshLabel(pollMs)}
+          </span>
           <span className="quote-status" role="status">
             {quotesLoading && quotesProgress.total > 0 ? (
               <>
@@ -187,34 +282,8 @@ export default function IndustryMap() {
               <span className="alerts-count">{alertApi.alerts.filter((a) => !a.triggeredAt).length}</span>
             )}
           </button>
-          <button
-            className="theme-toggle"
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-          >
-            {theme === "dark" ? (
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="12" cy="12" r="4.5" stroke="currentColor" strokeWidth="2" />
-                <path
-                  d="M12 2.5v2.4M12 19.1v2.4M21.5 12h-2.4M4.9 12H2.5M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path
-                  d="M20.5 14.7A8.5 8.5 0 1 1 9.3 3.5a7 7 0 0 0 11.2 11.2Z"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            )}
-            <span>{theme === "dark" ? "Dark" : "Light"}</span>
-          </button>
+          <ThemeToggle theme={theme} setTheme={setTheme} />
+          <UserMenu />
         </div>
         {view === "network" && (
           <form
@@ -255,6 +324,10 @@ export default function IndustryMap() {
         )}
       </nav>
 
+      {/* The Map and AI Overview sections stay mounted while hidden (as before), so they are
+          gated on the entitlement itself: without the tab, nothing in them mounts or fetches
+          (the Dossier's news feed calls /api/news). */}
+      {canOpenMap && (
       <section className={`insight ${view === "network" ? "active" : ""}`}>
         <details className="reading-guide">
           <summary>
@@ -329,7 +402,9 @@ export default function IndustryMap() {
           />
         </div>
       </section>
+      )}
 
+      {tabs.includes("overview") && (
       <section className={`insight ${OVERVIEW_VIEWS.includes(view) ? "active" : ""}`}>
         <div className="subtabs" role="tablist" aria-label="AI Overview sections">
           {OVERVIEW_SUBTABS.map((t) => (
@@ -347,6 +422,7 @@ export default function IndustryMap() {
         {view === "loops" && <MoneyLoops />}
         {view === "risks" && <Fragility onSelectNode={selectNode} />}
       </section>
+      )}
 
       <section className={`insight ${view === "markets" ? "active" : ""}`}>
         {view === "markets" && (
@@ -416,7 +492,8 @@ export default function IndustryMap() {
         </p>
         <p>
           Public-market prices are live via Finnhub&rsquo;s free-tier API (US-listed stocks and ADRs only),
-          refreshed every {formatPollLabel(pollMs)} — configurable in the toolbar. Foreign-listed names
+          refreshed every {refreshLabel(pollMs)} from one snapshot shared by every reader — the interval is set by
+          the site owner and shown in the toolbar. Foreign-listed names
           (Samsung, SK Hynix, SMIC, Cambricon, the Taiwan ODMs, Innolight, Eoptolink, SoftBank) show a
           live-pricing-unavailable notice instead of a stale or fabricated number.
         </p>

@@ -1,6 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
-import { cacheGet, cacheSet } from "@/lib/finnhub";
+import { NextResponse } from "next/server";
 import { alpacaGetBars, getAlpacaCreds, type AlpacaBar } from "@/lib/alpaca";
+import { withAuth } from "@/lib/auth/guard";
+import { getOrLoad } from "@/lib/sharedCache";
+import { servedSymbolOrNull, UNKNOWN_SYMBOL_ERROR } from "@/lib/servedSymbols";
+import { publicErrorMessage } from "@/lib/safeError";
 
 export type Range = "1D" | "5D" | "1M" | "6M" | "YTD" | "1Y" | "5Y";
 
@@ -50,55 +53,73 @@ function isRange(v: string | null): v is Range {
   return !!v && v in RANGE_CONFIG;
 }
 
-export async function GET(req: NextRequest) {
-  const symbol = req.nextUrl.searchParams.get("symbol")?.trim().toUpperCase();
-  const rangeParam = req.nextUrl.searchParams.get("range");
-  const range: Range = isRange(rangeParam) ? rangeParam : "1M";
+// Unknown symbols/ranges with no bars are remembered briefly so they cannot be used to hit
+// Alpaca on every request.
+const EMPTY_TTL_MS = 60_000;
+// An upstream failure (Alpaca 4xx/5xx, network) is remembered briefly too: without this every
+// repeat of a failing request was a fresh Alpaca call.
+const FAILURE_TTL_MS = 30_000;
 
-  if (!symbol) {
-    return NextResponse.json({ error: "Missing required 'symbol' query param" }, { status: 400 });
-  }
-  if (!getAlpacaCreds()) {
-    return NextResponse.json(
-      { error: "ALPACA_API_KEY/ALPACA_SECRET_KEY are not configured. Set them to enable chart history." },
-      { headers: { "Cache-Control": "s-maxage=30" } }
-    );
-  }
+/** What the shared cache holds per symbol+range: bars, "no bars" (null), or a remembered failure. */
+type CachedCandles = CandlesResult | { failed: string } | null;
 
-  const cfg = RANGE_CONFIG[range];
-  const now = Date.now();
-  const from = cfg.fromMs(now);
-  const cacheKey = `candles:${symbol}:${range}`;
-  const cached = cacheGet<CandlesResult>(cacheKey);
-  if (cached) {
-    return NextResponse.json(cached, { headers: { "Cache-Control": "s-maxage=30, stale-while-revalidate=60" } });
-  }
+export const GET = withAuth(
+  async (req) => {
+    const rawSymbol = req.nextUrl.searchParams.get("symbol");
+    const rangeParam = req.nextUrl.searchParams.get("range");
+    const range: Range = isRange(rangeParam) ? rangeParam : "1M";
 
-  try {
-    let bars = await alpacaGetBars(symbol, {
-      timeframe: cfg.timeframe,
-      start: new Date(from).toISOString(),
-      end: new Date(now).toISOString(),
-      limit: 10000,
-      adjustment: "split",
-    });
-    if (bars.length === 0) {
-      return NextResponse.json(
-        { error: "No historical data available for this symbol/range (may be outside IEX free-feed coverage)." },
-        { headers: { "Cache-Control": "s-maxage=30" } }
+    if (!rawSymbol?.trim()) {
+      return NextResponse.json({ error: "Missing required 'symbol' query param" }, { status: 400 });
+    }
+    // Refused before any upstream call: see src/lib/servedSymbols.ts.
+    const symbol = servedSymbolOrNull(rawSymbol);
+    if (!symbol) return NextResponse.json({ error: UNKNOWN_SYMBOL_ERROR }, { status: 400 });
+    if (!getAlpacaCreds()) {
+      return NextResponse.json({
+        error: "ALPACA_API_KEY/ALPACA_SECRET_KEY are not configured. Set them to enable chart history.",
+      });
+    }
+
+    const cfg = RANGE_CONFIG[range];
+    try {
+      // Shared across users and server instances: one Alpaca request per symbol+range per ttl.
+      const { value: result } = await getOrLoad<CachedCandles>(
+        `candles:${symbol}:${range}`,
+        cfg.ttlMs,
+        async () => {
+          const now = Date.now();
+          let bars: AlpacaBar[];
+          try {
+            bars = await alpacaGetBars(symbol, {
+              timeframe: cfg.timeframe,
+              start: new Date(cfg.fromMs(now)).toISOString(),
+              end: new Date(now).toISOString(),
+              limit: 10000,
+              adjustment: "split",
+            });
+          } catch (err) {
+            return { failed: publicErrorMessage(err, "Unknown error fetching candles") };
+          }
+          if (bars.length === 0) return null;
+          if (cfg.sessionDays) {
+            bars = trimToRecentSessions(bars, cfg.sessionDays);
+          }
+          const points: CandlePoint[] = bars.map((b) => ({ time: Math.floor(new Date(b.t).getTime() / 1000), value: b.c }));
+          return { points, resolution: cfg.timeframe };
+        },
+        { ttlMsFor: (v) => (v === null ? EMPTY_TTL_MS : "failed" in v ? FAILURE_TTL_MS : undefined) }
       );
+      if (result && "failed" in result) return NextResponse.json({ error: result.failed });
+      if (!result) {
+        return NextResponse.json({
+          error: "No historical data available for this symbol/range (may be outside IEX free-feed coverage).",
+        });
+      }
+      return NextResponse.json(result);
+    } catch (err) {
+      return NextResponse.json({ error: publicErrorMessage(err, "Unknown error fetching candles") });
     }
-    if (cfg.sessionDays) {
-      bars = trimToRecentSessions(bars, cfg.sessionDays);
-    }
-    const points: CandlePoint[] = bars.map((b) => ({ time: Math.floor(new Date(b.t).getTime() / 1000), value: b.c }));
-    const result: CandlesResult = { points, resolution: cfg.timeframe };
-    cacheSet(cacheKey, result, cfg.ttlMs);
-    return NextResponse.json(result, { headers: { "Cache-Control": "s-maxage=30, stale-while-revalidate=60" } });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Unknown error fetching candles" },
-      { headers: { "Cache-Control": "s-maxage=30" } }
-    );
-  }
-}
+  },
+  { anyTab: true, rateLimit: { bucket: "candles", limit: 120, windowSec: 60 } }
+);

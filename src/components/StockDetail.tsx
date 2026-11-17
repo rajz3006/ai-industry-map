@@ -8,6 +8,7 @@ import type { EarningsMap } from "@/app/api/earnings/route";
 import type { QuoteMap } from "@/hooks/useQuotes";
 import EarningsResearch from "@/components/EarningsResearch";
 import NodeNews from "@/components/NodeNews";
+import { useHasTab } from "@/components/SessionProvider";
 import { useApi } from "@/hooks/useApi";
 import { computeTechnicals, SIGNAL_COPY } from "@/lib/technicals";
 import { formatChangeAbs, formatChangePercent, formatDate, formatMarketCap, formatPrice, formatTimestamp } from "@/lib/format";
@@ -31,6 +32,9 @@ export default function StockDetail({
 }) {
   const [range, setRange] = useState<Range>("1M");
   const [theme] = useTheme();
+  // The earnings playbook is served by /api/earnings-research (Earnings calendar / Catalyst
+  // Radar tabs only); this drawer opens from every tab, so it is left out for everyone else.
+  const canResearchEarnings = useHasTab("calendar", "catalyst");
   const chartColors = CHART_THEME[theme];
   const profile = useApi<ProfileResult>(`/api/profile?symbol=${symbol}`);
   const candles = useApi<CandlesResult>(`/api/candles?symbol=${symbol}&range=${range}`);
@@ -220,7 +224,7 @@ export default function StockDetail({
                   <span>No upcoming date on the calendar yet.</span>
                 )}
               </div>
-              {earningsData?.next && earningsData.next.date <= "2026-12-31" && (
+              {canResearchEarnings && earningsData?.next && earningsData.next.date <= "2026-12-31" && (
                 <EarningsResearch symbol={symbol} nextDate={earningsData.next.date} />
               )}
             </>

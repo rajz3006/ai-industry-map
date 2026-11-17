@@ -112,7 +112,11 @@ export default function TradeDesk() {
     setClosingSymbol(symbol);
     setCloseError(null);
     try {
-      const res = await fetch(`/api/trading/order?symbol=${encodeURIComponent(symbol)}`, { method: "DELETE" });
+      const res = await fetch(`/api/trading/order?symbol=${encodeURIComponent(symbol)}`, {
+        method: "DELETE",
+        // Required by the server on every mutating request (CSRF defence), body or not.
+        headers: { "Content-Type": "application/json" },
+      });
       const body = await res.json();
       if (!res.ok) {
         setCloseError(body?.error ?? `Failed to close ${symbol} (${res.status})`);

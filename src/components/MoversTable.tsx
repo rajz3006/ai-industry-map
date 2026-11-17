@@ -9,6 +9,7 @@ import CategoryTrendChart from "./CategoryTrendChart";
 import SignalsPanel from "./SignalsPanel";
 import MoversNewsPanel from "./MoversNewsPanel";
 import { changeDirection, formatChangePercent, formatPrice } from "@/lib/format";
+import { useHasTab } from "./SessionProvider";
 
 const TOP_N = 10;
 const PERIODS: { value: Period; label: string }[] = [
@@ -226,12 +227,14 @@ function MoverList({
   onSelectNode: (id: string) => void;
   onOpenStock: (symbol: string) => void;
 }) {
+  // "Open in dependency graph" jumps to The Map — only offered to users who have that tab.
+  const canOpenMap = useHasTab("network");
   if (rows.length === 0) return <p className="mv-empty">No data for this window.</p>;
   return (
     <ol className="mv-list">
       {rows.map((r) => (
         <li key={r.symbol} className="mv-row">
-          <button className="mv-row-name" onClick={() => onSelectNode(r.nodeId)} title="Open in dependency graph">
+          <button className="mv-row-name" onClick={() => onSelectNode(r.nodeId)} disabled={!canOpenMap} title={canOpenMap ? "Open in dependency graph" : undefined}>
             <span className="mv-row-co">{r.name}</span>
             <span className="mv-row-layer">{r.layer}</span>
           </button>

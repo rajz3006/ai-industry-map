@@ -7,6 +7,7 @@ import { useMovers } from "@/hooks/useMovers";
 import { useFilings } from "@/hooks/useFilings";
 import type { EarningsMap } from "@/app/api/earnings/route";
 import { changeDirection, formatChangePercent, formatDate } from "@/lib/format";
+import { useHasTab } from "./SessionProvider";
 
 // A layer averaging less than this is normal day-to-day noise, not "today's theme" —
 // mirrors the same threshold /api/movers/news uses to decide whether to call out a theme.
@@ -30,6 +31,8 @@ export default function CatalystRadar({
   onSelectNode: (id: string) => void;
   onOpenStock: (symbol: string) => void;
 }) {
+  // "Open in dependency graph" jumps to The Map — only offered to users who have that tab.
+  const canOpenMap = useHasTab("network");
   const { data: moversData, loading: moversLoading, error: moversError } = useMovers(null);
   const { data: filingsData, loading: filingsLoading, error: filingsError } = useFilings(FILINGS_LOOKBACK_DAYS);
 
@@ -150,7 +153,7 @@ export default function CatalystRadar({
           <ul className="cr-list">
             {upcomingEarnings.map((e) => (
               <li key={e.symbol} className="cr-row">
-                <button className="cr-row-name" onClick={() => onSelectNode(e.nodeId)} title="Open in dependency graph">
+                <button className="cr-row-name" onClick={() => onSelectNode(e.nodeId)} disabled={!canOpenMap} title={canOpenMap ? "Open in dependency graph" : undefined}>
                   {e.name} <span className="cr-row-symbol">{e.symbol}</span>
                 </button>
                 <span className="cr-row-meta">

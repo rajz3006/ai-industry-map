@@ -10,6 +10,8 @@ import { AlpacaError } from "@/lib/alpaca";
 import { LIVE_FUNDAMENTALS_ONLY_OPTIONS, type StepVerdict } from "@/lib/evaluation/types";
 import type { NewsArticle } from "@/app/api/news/route";
 import { ordinal } from "@/lib/format";
+import { withAuth } from "@/lib/auth/guard";
+import { publicErrorMessage } from "@/lib/safeError";
 
 // The intraday dip screen behind the Stock Picker tab: stocks that dropped in today's
 // session so far (on the latest available price, not just the close), filtered to names
@@ -211,215 +213,218 @@ function dropContextReason(stockChangePct: number, layerAvgChangePct: number | n
   return null;
 }
 
-export async function GET(request: Request) {
-  try {
-    const filters = parseFilters(new URL(request.url).searchParams);
-    const [{ bySymbol, dates }, evalBars] = await Promise.all([loadBarSet(), loadEvaluationBars()]);
-    if (dates.length < 2) {
-      return NextResponse.json({ error: "Not enough historical bar data available yet" }, { status: 503 });
-    }
-    const sessionDate = dates[dates.length - 1];
+export const GET = withAuth(
+  async (request) => {
+    try {
+      const filters = parseFilters(new URL(request.url).searchParams);
+      const [{ bySymbol, dates }, evalBars] = await Promise.all([loadBarSet(), loadEvaluationBars()]);
+      if (dates.length < 2) {
+        return NextResponse.json({ error: "Not enough historical bar data available yet" }, { status: 503 });
+      }
+      const sessionDate = dates[dates.length - 1];
 
-    interface Row {
-      symbol: string;
-      nodeId: string;
-      name: string;
-      layer: string;
-      price: number;
-      changePct: number;
-      offHighPct: number;
-      dayRangePct: number;
-      trailingStdDevPct: number | null;
-      zScore: number | null;
-    }
-
-    const rows: Row[] = [];
-    const seen = new Set<string>();
-    for (const t of allTickerRows) {
-      if (!t.isUS || seen.has(t.symbol)) continue;
-      const bars = bySymbol.get(t.symbol);
-      if (!bars || bars.length < 2) continue;
-      seen.add(t.symbol);
-      const latest = bars[bars.length - 1];
-      const prev = bars[bars.length - 2];
-      if (prev.c === 0 || latest.c <= 0 || latest.h <= 0) continue;
-
-      const closes = bars.map((b) => b.c);
-      let trailingStdDevPct: number | null = null;
-      if (closes.length >= MIN_CLOSES_REQUIRED) {
-        const window = closes.slice(-MIN_CLOSES_REQUIRED);
-        const rets: number[] = [];
-        for (let i = 1; i < window.length; i++) {
-          if (window[i - 1] === 0) continue;
-          rets.push(((window[i] - window[i - 1]) / window[i - 1]) * 100);
-        }
-        if (rets.length >= VOL_WINDOW - 2) trailingStdDevPct = stddev(rets);
+      interface Row {
+        symbol: string;
+        nodeId: string;
+        name: string;
+        layer: string;
+        price: number;
+        changePct: number;
+        offHighPct: number;
+        dayRangePct: number;
+        trailingStdDevPct: number | null;
+        zScore: number | null;
       }
 
-      const { name, layer } = nodeMeta(t.nodeId);
-      const changePct = ((latest.c - prev.c) / prev.c) * 100;
-      rows.push({
-        symbol: t.symbol,
-        nodeId: t.nodeId,
-        name,
-        layer,
-        price: latest.c,
-        changePct,
-        offHighPct: ((latest.c - latest.h) / latest.h) * 100,
-        dayRangePct: ((latest.h - latest.l) / latest.c) * 100,
-        trailingStdDevPct,
-        zScore: trailingStdDevPct && trailingStdDevPct > 0 ? changePct / trailingStdDevPct : null,
+      const rows: Row[] = [];
+      const seen = new Set<string>();
+      for (const t of allTickerRows) {
+        if (!t.isUS || seen.has(t.symbol)) continue;
+        const bars = bySymbol.get(t.symbol);
+        if (!bars || bars.length < 2) continue;
+        seen.add(t.symbol);
+        const latest = bars[bars.length - 1];
+        const prev = bars[bars.length - 2];
+        if (prev.c === 0 || latest.c <= 0 || latest.h <= 0) continue;
+
+        const closes = bars.map((b) => b.c);
+        let trailingStdDevPct: number | null = null;
+        if (closes.length >= MIN_CLOSES_REQUIRED) {
+          const window = closes.slice(-MIN_CLOSES_REQUIRED);
+          const rets: number[] = [];
+          for (let i = 1; i < window.length; i++) {
+            if (window[i - 1] === 0) continue;
+            rets.push(((window[i] - window[i - 1]) / window[i - 1]) * 100);
+          }
+          if (rets.length >= VOL_WINDOW - 2) trailingStdDevPct = stddev(rets);
+        }
+
+        const { name, layer } = nodeMeta(t.nodeId);
+        const changePct = ((latest.c - prev.c) / prev.c) * 100;
+        rows.push({
+          symbol: t.symbol,
+          nodeId: t.nodeId,
+          name,
+          layer,
+          price: latest.c,
+          changePct,
+          offHighPct: ((latest.c - latest.h) / latest.h) * 100,
+          dayRangePct: ((latest.h - latest.l) / latest.c) * 100,
+          trailingStdDevPct,
+          zScore: trailingStdDevPct && trailingStdDevPct > 0 ? changePct / trailingStdDevPct : null,
+        });
+      }
+
+      // Two drop bases, reader's choice: a flat % (simple, but treats a volatile tech name's
+      // routine daily noise the same as a genuinely unusual move in a quiet one) or a z-score
+      // (today's move relative to the stock's OWN 20-day volatility — the same normalization
+      // the Opportunities tab already uses, and the more statistically honest "this is actually
+      // unusual for this stock" read). z-score mode skips any symbol with insufficient history
+      // to compute one, since there's nothing to normalize against.
+      const dropped =
+        filters.dropBasis === "zscore"
+          ? rows.filter((r) => r.zScore !== null && r.zScore <= -filters.minZScore)
+          : rows.filter((r) => r.changePct <= -filters.minDropPct);
+
+      // Per-layer average move today (same math the Daily movers tab uses) and per-layer
+      // valuation-multiple snapshots, computed once per distinct layer touched by `dropped`
+      // rather than once per candidate — several candidates often share a layer, and this
+      // keeps worst-case Finnhub call volume bounded to "layers touched," not "candidates ×
+      // peers per layer."
+      const prevDate = dates[dates.length - 2];
+      const { categoryTrends } = computeSessionMovers(bySymbol, sessionDate, prevDate);
+      const layerAvgMap = new Map(categoryTrends.map((t) => [t.layer, t.avgChangePercent]));
+
+      const neededLayers = Array.from(new Set(dropped.map((r) => r.layer)));
+      const layerSnapshots = new Map<string, Map<string, LayerMultiples>>();
+      await mapWithConcurrency(neededLayers, 2, async (layer) => {
+        layerSnapshots.set(layer, await fetchLayerMultiples(layer));
       });
-    }
 
-    // Two drop bases, reader's choice: a flat % (simple, but treats a volatile tech name's
-    // routine daily noise the same as a genuinely unusual move in a quiet one) or a z-score
-    // (today's move relative to the stock's OWN 20-day volatility — the same normalization
-    // the Opportunities tab already uses, and the more statistically honest "this is actually
-    // unusual for this stock" read). z-score mode skips any symbol with insufficient history
-    // to compute one, since there's nothing to normalize against.
-    const dropped =
-      filters.dropBasis === "zscore"
-        ? rows.filter((r) => r.zScore !== null && r.zScore <= -filters.minZScore)
-        : rows.filter((r) => r.changePct <= -filters.minDropPct);
+      type EvalOutcome =
+        | { kind: "candidate"; candidate: ClosingCandidate }
+        | { kind: "excluded"; reason: "data-gap" | "quality" }
+        | { kind: "error" };
 
-    // Per-layer average move today (same math the Daily movers tab uses) and per-layer
-    // valuation-multiple snapshots, computed once per distinct layer touched by `dropped`
-    // rather than once per candidate — several candidates often share a layer, and this
-    // keeps worst-case Finnhub call volume bounded to "layers touched," not "candidates ×
-    // peers per layer."
-    const prevDate = dates[dates.length - 2];
-    const { categoryTrends } = computeSessionMovers(bySymbol, sessionDate, prevDate);
-    const layerAvgMap = new Map(categoryTrends.map((t) => [t.layer, t.avgChangePercent]));
+      const outcomes = await mapWithConcurrency(dropped, EVAL_CONCURRENCY, async (r): Promise<EvalOutcome> => {
+        try {
+          const cached = evalCache.get(r.symbol);
+          let entry: EvalCacheEntry | null = null;
+          if (cached && Date.now() - cached.computedAt < EVAL_CACHE_TTL_MS) {
+            entry = cached;
+          } else {
+            const bars = evalBars.get(r.symbol.toUpperCase()) ?? [];
+            const result = await evaluateSymbol(r.symbol, bars, LIVE_FUNDAMENTALS_ONLY_OPTIONS);
+            const byStep = new Map(result.steps.map((s) => [s.step, s]));
+            const fin = byStep.get(3);
+            const val = byStep.get(4);
+            const tech = byStep.get(6);
+            entry = {
+              financialsVerdict: fin?.verdict ?? "unknown",
+              financialsScore: fin?.score ?? 2.5,
+              valuationVerdict: val?.verdict ?? "unknown",
+              valuationScore: val?.score ?? 2.5,
+              technicalsVerdict: tech?.verdict ?? "unknown",
+              technicalsScore: tech?.score ?? 2.5,
+              compositeScore: result.compositeScore,
+              compositeVerdict: result.compositeVerdict,
+              computedAt: Date.now(),
+            };
+            evalCache.set(r.symbol, entry);
+          }
 
-    const neededLayers = Array.from(new Set(dropped.map((r) => r.layer)));
-    const layerSnapshots = new Map<string, Map<string, LayerMultiples>>();
-    await mapWithConcurrency(neededLayers, 2, async (layer) => {
-      layerSnapshots.set(layer, await fetchLayerMultiples(layer));
-    });
+          const hasDataGap =
+            entry.financialsVerdict === "unknown" || entry.valuationVerdict === "unknown" || entry.technicalsVerdict === "unknown";
 
-    type EvalOutcome =
-      | { kind: "candidate"; candidate: ClosingCandidate }
-      | { kind: "excluded"; reason: "data-gap" | "quality" }
-      | { kind: "error" };
+          const passes =
+            VERDICT_RANK[entry.financialsVerdict] >= VERDICT_RANK[filters.minFundamentals] &&
+            VERDICT_RANK[entry.valuationVerdict] >= VERDICT_RANK[filters.minValuation] &&
+            VERDICT_RANK[entry.technicalsVerdict] >= VERDICT_RANK[filters.minTechnicals];
 
-    const outcomes = await mapWithConcurrency(dropped, EVAL_CONCURRENCY, async (r): Promise<EvalOutcome> => {
-      try {
-        const cached = evalCache.get(r.symbol);
-        let entry: EvalCacheEntry | null = null;
-        if (cached && Date.now() - cached.computedAt < EVAL_CACHE_TTL_MS) {
-          entry = cached;
-        } else {
-          const bars = evalBars.get(r.symbol.toUpperCase()) ?? [];
-          const result = await evaluateSymbol(r.symbol, bars, LIVE_FUNDAMENTALS_ONLY_OPTIONS);
-          const byStep = new Map(result.steps.map((s) => [s.step, s]));
-          const fin = byStep.get(3);
-          const val = byStep.get(4);
-          const tech = byStep.get(6);
-          entry = {
-            financialsVerdict: fin?.verdict ?? "unknown",
-            financialsScore: fin?.score ?? 2.5,
-            valuationVerdict: val?.verdict ?? "unknown",
-            valuationScore: val?.score ?? 2.5,
-            technicalsVerdict: tech?.verdict ?? "unknown",
-            technicalsScore: tech?.score ?? 2.5,
-            compositeScore: result.compositeScore,
-            compositeVerdict: result.compositeVerdict,
-            computedAt: Date.now(),
+          if (!passes) return { kind: "excluded", reason: hasDataGap ? "data-gap" : "quality" };
+
+          const layerAvgChangePct = layerAvgMap.get(r.layer) ?? null;
+          const peerValuation = rankPeerValuation(r.symbol, layerSnapshots.get(r.layer) ?? new Map());
+          const topHeadline = await fetchTrustedCompanyNews(r.symbol)
+            .then((res) => res.articles[0] ?? null)
+            .catch(() => null);
+
+          const reasons = [
+            `Down ${fmtPct(r.changePct)} in the session${r.zScore !== null ? ` (${r.zScore.toFixed(1)}σ vs its own 20-day volatility)` : ""}${r.offHighPct <= -0.5 ? `, fading ${fmtPct(r.offHighPct)} off the day high` : ""} (intraday range ${r.dayRangePct.toFixed(1)}%)`,
+            `Fundamentals read ${entry.financialsVerdict} (${entry.financialsScore.toFixed(1)}/5 on financial-statement quality)`,
+            `Valuation reads ${entry.valuationVerdict} (${entry.valuationScore.toFixed(1)}/5 — not just a quality dip, not obviously overpriced for it either)`,
+            `Technicals read ${entry.technicalsVerdict} (${entry.technicalsScore.toFixed(1)}/5 on chart/indicators)`,
+          ];
+          if (peerValuation) {
+            reasons.push(
+              `Trading at ${fmtX(peerValuation.value)} ${peerValuation.metric}, cheaper than ${peerValuation.cheaperThanCount} of ${peerValuation.peerCount} ${r.layer} peers (${ordinal(peerValuation.percentile)} percentile — higher is cheaper)`
+            );
+          }
+          const dropContext = dropContextReason(r.changePct, layerAvgChangePct, r.layer);
+          if (dropContext) reasons.push(dropContext);
+
+          return {
+            kind: "candidate",
+            candidate: {
+              symbol: r.symbol,
+              nodeId: r.nodeId,
+              name: r.name,
+              layer: r.layer,
+              price: r.price,
+              changePct: r.changePct,
+              offHighPct: r.offHighPct,
+              dayRangePct: r.dayRangePct,
+              zScore: r.zScore,
+              financialsVerdict: entry.financialsVerdict,
+              financialsScore: entry.financialsScore,
+              valuationVerdict: entry.valuationVerdict,
+              valuationScore: entry.valuationScore,
+              technicalsVerdict: entry.technicalsVerdict,
+              technicalsScore: entry.technicalsScore,
+              compositeScore: entry.compositeScore,
+              compositeVerdict: entry.compositeVerdict,
+              trailingStdDevPct: r.trailingStdDevPct,
+              layerAvgChangePct,
+              peerValuation,
+              topHeadline,
+              reasons,
+            },
           };
-          evalCache.set(r.symbol, entry);
+        } catch {
+          return { kind: "error" };
         }
+      });
 
-        const hasDataGap =
-          entry.financialsVerdict === "unknown" || entry.valuationVerdict === "unknown" || entry.technicalsVerdict === "unknown";
+      const candidates = (
+        outcomes.filter((o): o is { kind: "candidate"; candidate: ClosingCandidate } => o.kind === "candidate").map((o) => o.candidate)
+      ).sort(
+        (a, b) =>
+          b.compositeScore - a.compositeScore || // quality first
+          a.changePct - b.changePct || // deeper dip breaks ties
+          (b.peerValuation?.percentile ?? -1) - (a.peerValuation?.percentile ?? -1) // cheaper-vs-peers breaks remaining ties
+      );
 
-        const passes =
-          VERDICT_RANK[entry.financialsVerdict] >= VERDICT_RANK[filters.minFundamentals] &&
-          VERDICT_RANK[entry.valuationVerdict] >= VERDICT_RANK[filters.minValuation] &&
-          VERDICT_RANK[entry.technicalsVerdict] >= VERDICT_RANK[filters.minTechnicals];
+      const excludedForDataGap = outcomes.filter((o) => o.kind === "excluded" && o.reason === "data-gap").length;
+      const excludedForQuality = outcomes.filter((o) => o.kind === "excluded" && o.reason === "quality").length;
 
-        if (!passes) return { kind: "excluded", reason: hasDataGap ? "data-gap" : "quality" };
-
-        const layerAvgChangePct = layerAvgMap.get(r.layer) ?? null;
-        const peerValuation = rankPeerValuation(r.symbol, layerSnapshots.get(r.layer) ?? new Map());
-        const topHeadline = await fetchTrustedCompanyNews(r.symbol)
-          .then((res) => res.articles[0] ?? null)
-          .catch(() => null);
-
-        const reasons = [
-          `Down ${fmtPct(r.changePct)} in the session${r.zScore !== null ? ` (${r.zScore.toFixed(1)}σ vs its own 20-day volatility)` : ""}${r.offHighPct <= -0.5 ? `, fading ${fmtPct(r.offHighPct)} off the day high` : ""} (intraday range ${r.dayRangePct.toFixed(1)}%)`,
-          `Fundamentals read ${entry.financialsVerdict} (${entry.financialsScore.toFixed(1)}/5 on financial-statement quality)`,
-          `Valuation reads ${entry.valuationVerdict} (${entry.valuationScore.toFixed(1)}/5 — not just a quality dip, not obviously overpriced for it either)`,
-          `Technicals read ${entry.technicalsVerdict} (${entry.technicalsScore.toFixed(1)}/5 on chart/indicators)`,
-        ];
-        if (peerValuation) {
-          reasons.push(
-            `Trading at ${fmtX(peerValuation.value)} ${peerValuation.metric}, cheaper than ${peerValuation.cheaperThanCount} of ${peerValuation.peerCount} ${r.layer} peers (${ordinal(peerValuation.percentile)} percentile — higher is cheaper)`
-          );
-        }
-        const dropContext = dropContextReason(r.changePct, layerAvgChangePct, r.layer);
-        if (dropContext) reasons.push(dropContext);
-
-        return {
-          kind: "candidate",
-          candidate: {
-            symbol: r.symbol,
-            nodeId: r.nodeId,
-            name: r.name,
-            layer: r.layer,
-            price: r.price,
-            changePct: r.changePct,
-            offHighPct: r.offHighPct,
-            dayRangePct: r.dayRangePct,
-            zScore: r.zScore,
-            financialsVerdict: entry.financialsVerdict,
-            financialsScore: entry.financialsScore,
-            valuationVerdict: entry.valuationVerdict,
-            valuationScore: entry.valuationScore,
-            technicalsVerdict: entry.technicalsVerdict,
-            technicalsScore: entry.technicalsScore,
-            compositeScore: entry.compositeScore,
-            compositeVerdict: entry.compositeVerdict,
-            trailingStdDevPct: r.trailingStdDevPct,
-            layerAvgChangePct,
-            peerValuation,
-            topHeadline,
-            reasons,
-          },
-        };
-      } catch {
-        return { kind: "error" };
-      }
-    });
-
-    const candidates = (
-      outcomes.filter((o): o is { kind: "candidate"; candidate: ClosingCandidate } => o.kind === "candidate").map((o) => o.candidate)
-    ).sort(
-      (a, b) =>
-        b.compositeScore - a.compositeScore || // quality first
-        a.changePct - b.changePct || // deeper dip breaks ties
-        (b.peerValuation?.percentile ?? -1) - (a.peerValuation?.percentile ?? -1) // cheaper-vs-peers breaks remaining ties
-    );
-
-    const excludedForDataGap = outcomes.filter((o) => o.kind === "excluded" && o.reason === "data-gap").length;
-    const excludedForQuality = outcomes.filter((o) => o.kind === "excluded" && o.reason === "quality").length;
-
-    const response: ClosingResponse = {
-      asOf: new Date().toISOString(),
-      sessionDate,
-      evaluated: rows.length,
-      dropped: dropped.length,
-      candidates,
-      excludedForDataGap,
-      excludedForQuality,
-      filters,
-    };
-    return NextResponse.json(response);
-  } catch (err) {
-    const status = err instanceof AlpacaError ? err.status ?? 502 : 500;
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Unknown error building closing candidates" },
-      { status }
-    );
-  }
-}
+      const response: ClosingResponse = {
+        asOf: new Date().toISOString(),
+        sessionDate,
+        evaluated: rows.length,
+        dropped: dropped.length,
+        candidates,
+        excludedForDataGap,
+        excludedForQuality,
+        filters,
+      };
+      return NextResponse.json(response);
+    } catch (err) {
+      const status = err instanceof AlpacaError ? err.status ?? 502 : 500;
+      return NextResponse.json(
+        { error: publicErrorMessage(err, "Unknown error building closing candidates") },
+        { status }
+      );
+    }
+  },
+  { tabs: "closing", rateLimit: { bucket: "closing", limit: 30, windowSec: 300 } }
+);

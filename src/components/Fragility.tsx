@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { columns, edges, nodeById } from "@/data/industry-map";
 import { buildAdjacency, simulateCascade, CASCADE_MAX_DEPTH, type Hop } from "@/lib/cascade";
+import { useHasTab } from "./SessionProvider";
 
 const risks = [
   { no: "01 / FOUNDRY", title: "Taiwan is the fulcrum", body: "TSMC holds 73% of foundry and is widely cited at more than 90% of advanced logic. Nvidia alone is reported at about 22% of TSMC revenue." },
@@ -16,6 +17,8 @@ const risks = [
 ];
 
 export default function Fragility({ onSelectNode }: { onSelectNode: (id: string) => void }) {
+  // "Open in dependency graph" jumps to The Map — only offered to users who have that tab.
+  const canOpenMap = useHasTab("network");
   const [failedId, setFailedId] = useState<string>("");
   const adj = useMemo(() => buildAdjacency(edges), []);
   const hops = useMemo(() => (failedId ? simulateCascade(failedId, adj) : []), [failedId, adj]);
@@ -103,7 +106,7 @@ export default function Fragility({ onSelectNode }: { onSelectNode: (id: string)
                     if (!n) return null;
                     return (
                       <li key={h.nodeId} className="cascade-hop">
-                        <button className="cascade-node" onClick={() => onSelectNode(h.nodeId)}>
+                        <button className="cascade-node" onClick={() => onSelectNode(h.nodeId)} disabled={!canOpenMap} title={canOpenMap ? "Open in dependency graph" : undefined}>
                           {n.name}
                         </button>
                         <span className="cascade-via">

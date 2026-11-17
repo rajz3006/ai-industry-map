@@ -18,13 +18,15 @@ async function fetchEntryRanges(): Promise<EntryRangeResponse> {
   return body as EntryRangeResponse;
 }
 
-export function useEntryRanges(): {
+/** `enabled: false` skips the request entirely (and reports no data) — /api/entry-range is only
+ * open to users holding the Opportunities, Stock Picker or Evaluator tab. */
+export function useEntryRanges(enabled: boolean = true): {
   data: EntryRangeResponse | null;
   loading: boolean;
   error: string | null;
   refresh: () => void;
 } {
-  const { data, loading, error, refresh } = useSharedResource<EntryRangeResponse>("entry-range", fetchEntryRanges, {
+  const { data, loading, error, refresh } = useSharedResource<EntryRangeResponse>(enabled ? "entry-range" : null, fetchEntryRanges, {
     staleMs: STALE_MS,
   });
 

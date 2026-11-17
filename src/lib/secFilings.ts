@@ -19,11 +19,21 @@ function getSecContact(): string {
   return "ai-industry-map research-tool (set SEC_EDGAR_CONTACT in .env.local)";
 }
 
+export class SecError extends Error {
+  status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "SecError";
+    this.status = status;
+  }
+}
+
 export async function secFetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url, {
     headers: { "User-Agent": getSecContact(), Accept: "application/json" },
   });
-  if (!res.ok) throw new Error(`SEC EDGAR request failed (${res.status}): ${url}`);
+  // No URL in the message: error text can reach API responses (see src/lib/safeError.ts).
+  if (!res.ok) throw new SecError(`SEC EDGAR request failed (${res.status})`, res.status);
   return (await res.json()) as T;
 }
 

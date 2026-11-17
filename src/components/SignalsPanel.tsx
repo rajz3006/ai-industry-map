@@ -6,6 +6,7 @@ import { nextEarningsDate } from "@/hooks/useEarnings";
 import { useCompanyNews } from "@/hooks/useCompanyNews";
 import type { EarningsMap } from "@/app/api/earnings/route";
 import { changeDirection, formatChangePercent } from "@/lib/format";
+import { useHasTab } from "./SessionProvider";
 
 function fmtShortDate(iso: string): string {
   const d = new Date(iso + "T12:00:00Z");
@@ -40,6 +41,8 @@ export default function SignalsPanel({
   onSelectNode: (id: string) => void;
   onOpenStock: (symbol: string) => void;
 }) {
+  // "Open in dependency graph" jumps to The Map — only offered to users who have that tab.
+  const canOpenMap = useHasTab("network");
   const { data, loading, error } = useMoversSignals();
   const [newsFor, setNewsFor] = useState<string | null>(null);
   const { data: newsData, loading: newsLoading, error: newsError } = useCompanyNews(newsFor);
@@ -92,7 +95,7 @@ export default function SignalsPanel({
               return (
                 <li key={r.symbol} className="mv-signal-row">
                   <div className="mv-signal-top">
-                    <button className="mv-row-name" onClick={() => onSelectNode(r.nodeId)} title="Open in dependency graph">
+                    <button className="mv-row-name" onClick={() => onSelectNode(r.nodeId)} disabled={!canOpenMap} title={canOpenMap ? "Open in dependency graph" : undefined}>
                       <span className="mv-row-co">{r.name}</span>
                       <span className="mv-row-layer">{r.layer}</span>
                     </button>

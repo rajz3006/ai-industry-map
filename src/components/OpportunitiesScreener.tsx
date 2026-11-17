@@ -5,6 +5,7 @@ import { useOpportunities } from "@/hooks/useOpportunities";
 import { useCompanyNews } from "@/hooks/useCompanyNews";
 import type { OpportunityRow } from "@/app/api/opportunities/route";
 import { changeDirection, formatChangePercent, formatPrice, isForeignDenominated } from "@/lib/format";
+import { useHasTab } from "./SessionProvider";
 
 type SortKey = "zScore" | "changePercent" | "edgeCount" | "upsidePct";
 
@@ -32,6 +33,8 @@ export default function OpportunitiesScreener({
   onSelectNode: (id: string) => void;
   onOpenStock: (symbol: string) => void;
 }) {
+  // "Open in dependency graph" jumps to The Map — only offered to users who have that tab.
+  const canOpenMap = useHasTab("network");
   const { data, loading, error } = useOpportunities();
   const [minAbsZ, setMinAbsZ] = useState(1);
   const [minEdges, setMinEdges] = useState(0);
@@ -217,7 +220,7 @@ export default function OpportunitiesScreener({
               return (
                 <li key={r.symbol} className="op-row">
                   <div className="op-row-top">
-                    <button className="mv-row-name" onClick={() => onSelectNode(r.nodeId)} title="Open in dependency graph">
+                    <button className="mv-row-name" onClick={() => onSelectNode(r.nodeId)} disabled={!canOpenMap} title={canOpenMap ? "Open in dependency graph" : undefined}>
                       <span className="mv-row-co">{r.name}</span>
                       <span className="mv-row-layer">{r.layer}</span>
                     </button>

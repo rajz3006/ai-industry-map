@@ -1,22 +1,25 @@
-// Server-only batch quote fetch, shared by /api/quote (client polling) and the home page's
-// server-rendered initial seed (so the first paint already has prices instead of a loading
-// flash). Both call this same function, so behavior — caching, error shape — stays identical.
+// Server-only quote access for /api/quote.
+//
+// getSharedQuotes() is what the route serves: it filters the app-wide snapshot kept in the
+// shared cache (see quoteSnapshot.ts), so upstream calls are bounded by the admin's refresh
+// interval, not by the number of users. fetchQuoteMap() is the raw upstream fetch underneath —
+// it has no cache of its own any more, so do not call it per request.
 
-import { cacheGet, cacheSet, finnhubGet, getFinnhubKey, mapWithConcurrency } from "@/lib/finnhub";
+import { finnhubGet, getFinnhubKey, mapWithConcurrency } from "@/lib/finnhub";
 import { alpacaGetSnapshots, getAlpacaCreds, type AlpacaSnapshot } from "@/lib/alpaca";
+import { allUSSymbols } from "@/data/tickers";
+import { getConfig } from "@/lib/auth/config";
+import { rateLimit } from "@/lib/auth/rateLimit";
+import { sharedCache } from "@/lib/sharedCache";
+import {
+  createQuoteService,
+  type QuoteMap,
+  type QuoteResult,
+  type QuoteSnapshotResult,
+} from "@/lib/quoteSnapshot";
+import { publicErrorMessage } from "@/lib/safeError";
 
-export interface QuoteResult {
-  price: number;
-  change: number;
-  changePercent: number;
-  high: number;
-  low: number;
-  open: number;
-  prevClose: number;
-  timestamp: number;
-}
-
-export type QuoteMap = Record<string, QuoteResult | { error: string }>;
+export type { QuoteMap, QuoteResult };
 
 type FinnhubQuote = {
   c: number; // current price
@@ -29,20 +32,15 @@ type FinnhubQuote = {
   t: number; // timestamp (unix seconds)
 };
 
-const CACHE_TTL_MS = 10_000;
 const CONCURRENCY = 6;
 
 async function fetchQuote(symbol: string): Promise<QuoteResult | { error: string }> {
-  const cacheKey = `quote:${symbol}`;
-  const cached = cacheGet<QuoteResult>(cacheKey);
-  if (cached) return cached;
-
   try {
     const q = await finnhubGet<FinnhubQuote>("/quote", { symbol });
     if (!q || (q.c === 0 && q.pc === 0)) {
       return { error: "No quote data returned for symbol" };
     }
-    const result: QuoteResult = {
+    return {
       price: q.c,
       change: q.d,
       changePercent: q.dp,
@@ -52,10 +50,8 @@ async function fetchQuote(symbol: string): Promise<QuoteResult | { error: string
       prevClose: q.pc,
       timestamp: q.t,
     };
-    cacheSet(cacheKey, result, CACHE_TTL_MS);
-    return result;
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Unknown error fetching quote" };
+    return { error: publicErrorMessage(err, "Unknown error fetching quote") };
   }
 }
 
@@ -84,26 +80,20 @@ function quoteFromSnapshot(snap: AlpacaSnapshot | undefined): QuoteResult | null
   };
 }
 
-/** Fetches quotes for exactly the given symbols (caller handles any dedup/cap).
+/** Fetches quotes UPSTREAM for exactly the given symbols, uncached (callers go through the
+ * shared snapshot — see getSharedQuotes). Never throws: failures become per-symbol `{ error }`.
  * Alpaca snapshots serve the whole batch in one request; Finnhub (one rate-limited call per
  * symbol, 50/min process-wide) is only used for symbols Alpaca can't price or when it fails. */
 export async function fetchQuoteMap(symbols: string[]): Promise<QuoteMap> {
   const body: QuoteMap = {};
-  let todo = symbols.filter((s) => {
-    const hit = cacheGet<QuoteResult>(`quote:${s}`);
-    if (hit) body[s] = hit;
-    return !hit;
-  });
+  let todo = symbols.slice();
 
   if (todo.length > 0 && getAlpacaCreds()) {
     try {
       const snaps = await alpacaGetSnapshots(todo);
       for (const s of todo) {
         const q = quoteFromSnapshot(snaps[s]);
-        if (q) {
-          cacheSet(`quote:${s}`, q, CACHE_TTL_MS);
-          body[s] = q;
-        }
+        if (q) body[s] = q;
       }
       todo = todo.filter((s) => !body[s]);
     } catch {
@@ -123,4 +113,42 @@ export async function fetchQuoteMap(symbols: string[]): Promise<QuoteMap> {
   }
   // Preserve the caller's symbol order.
   return Object.fromEntries(symbols.map((s) => [s, body[s]]));
+}
+
+// --- shared snapshot ----------------------------------------------------------------------------
+
+// The client polls every `quoteRefreshMs`; expiring the snapshot slightly earlier means each poll
+// lands on a refreshed snapshot instead of racing its expiry and showing data two intervals old.
+const TTL_SLACK_MS = 2_000;
+// With Alpaca the whole universe is ONE upstream request, so it is one chunk. Finnhub-only
+// deployments pay one rate-limited call per symbol (50/min), so smaller chunks let each finish
+// and be cached independently instead of one multi-minute load.
+const ALPACA_CHUNK = 1_000;
+const FINNHUB_CHUNK = 40;
+// App-wide (not per-user) budget for NEW upstream lookups of symbols outside the tracked universe.
+const EXTRA_LOADS_PER_MINUTE = 30;
+
+const quoteService = createQuoteService({
+  cache: sharedCache,
+  fetchQuotes: fetchQuoteMap,
+  universe: () => allUSSymbols,
+  chunkSize: () => (getAlpacaCreds() ? ALPACA_CHUNK : FINNHUB_CHUNK),
+  ttlMs: async () => Math.max(1_000, (await getConfig()).quoteRefreshMs - TTL_SLACK_MS),
+  allowExtraLoad: async () => {
+    try {
+      return (await rateLimit("quote-extra", "app", EXTRA_LOADS_PER_MINUTE, 60)).ok;
+    } catch {
+      return false; // no datastore → no way to count → protect the quota
+    }
+  },
+});
+
+/** Quotes for the requested symbols from the shared snapshot, plus the snapshot's age marker. */
+export function getSharedQuotes(symbols: readonly string[]): Promise<QuoteSnapshotResult> {
+  return quoteService.getQuotes(symbols);
+}
+
+/** Admin "Refresh now": the next request (on any instance) refetches from upstream. */
+export function invalidateSharedQuotes(): Promise<void> {
+  return quoteService.invalidate();
 }

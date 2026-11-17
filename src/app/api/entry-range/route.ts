@@ -5,6 +5,8 @@ import { alpacaDataFeed } from "@/lib/alpaca";
 import { mapWithConcurrency } from "@/lib/finnhub";
 import { computeFundamentalRange, getCachedFundamentalRange, type FundamentalRange } from "@/lib/evaluation/entryRange";
 import { computeTechnicalRange, type TechnicalRange } from "@/lib/evaluation/technicalRange";
+import { withAuth } from "@/lib/auth/guard";
+import { publicErrorMessage } from "@/lib/safeError";
 
 // Backs the Markets tab's two "entry range" columns.
 //
@@ -47,55 +49,58 @@ export interface EntryRangeResponse {
   entries: Record<string, SymbolRanges>;
 }
 
-export async function GET() {
-  try {
-    const { bySymbol } = await loadLongBarSet();
-    const feed = alpacaDataFeed();
-    const symbols = Array.from(new Set(allTickerRows.filter((t) => t.isUS).map((t) => t.symbol)));
+export const GET = withAuth(
+  async () => {
+    try {
+      const { bySymbol } = await loadLongBarSet();
+      const feed = alpacaDataFeed();
+      const symbols = Array.from(new Set(allTickerRows.filter((t) => t.isUS).map((t) => t.symbol)));
 
-    const entries: Record<string, SymbolRanges> = {};
-    const pendingFundamentals: string[] = [];
-    for (const sym of symbols) {
-      const bars = bySymbol.get(sym) ?? [];
-      const technicalRange = computeTechnicalRange(sym, bars, {
-        dropFormingBar: isLastBarForming(bars),
-        feed,
+      const entries: Record<string, SymbolRanges> = {};
+      const pendingFundamentals: string[] = [];
+      for (const sym of symbols) {
+        const bars = bySymbol.get(sym) ?? [];
+        const technicalRange = computeTechnicalRange(sym, bars, {
+          dropFormingBar: isLastBarForming(bars),
+          feed,
+        });
+        entries[sym] = { technical: technicalRange ? { status: "ready", range: technicalRange } : { status: "unavailable" } };
+
+        const cached = getCachedFundamentalRange(sym);
+        if (cached) {
+          entries[sym].fundamental = cached.range ? { status: "ready", range: cached.range } : { status: "unavailable" };
+        } else {
+          pendingFundamentals.push(sym);
+        }
+      }
+
+      const toCompute = pendingFundamentals.slice(0, BATCH_SIZE_PER_REQUEST);
+      await mapWithConcurrency(toCompute, CONCURRENCY, async (sym) => {
+        const bars = bySymbol.get(sym);
+        const anchorPrice = bars && bars.length > 0 ? bars[bars.length - 1].c : null;
+        try {
+          const range = await computeFundamentalRange(sym, anchorPrice);
+          entries[sym].fundamental = range ? { status: "ready", range } : { status: "unavailable" };
+        } catch {
+          entries[sym].fundamental = { status: "unavailable" };
+        }
       });
-      entries[sym] = { technical: technicalRange ? { status: "ready", range: technicalRange } : { status: "unavailable" } };
 
-      const cached = getCachedFundamentalRange(sym);
-      if (cached) {
-        entries[sym].fundamental = cached.range ? { status: "ready", range: cached.range } : { status: "unavailable" };
-      } else {
-        pendingFundamentals.push(sym);
-      }
+      const computedToday = Object.values(entries).filter((e) => e.fundamental !== undefined).length;
+
+      const response: EntryRangeResponse = {
+        asOf: new Date().toISOString(),
+        totalSymbols: symbols.length,
+        computedToday,
+        entries,
+      };
+      return NextResponse.json(response);
+    } catch (err) {
+      return NextResponse.json(
+        { error: publicErrorMessage(err, "Unknown error computing entry ranges") },
+        { status: 500 }
+      );
     }
-
-    const toCompute = pendingFundamentals.slice(0, BATCH_SIZE_PER_REQUEST);
-    await mapWithConcurrency(toCompute, CONCURRENCY, async (sym) => {
-      const bars = bySymbol.get(sym);
-      const anchorPrice = bars && bars.length > 0 ? bars[bars.length - 1].c : null;
-      try {
-        const range = await computeFundamentalRange(sym, anchorPrice);
-        entries[sym].fundamental = range ? { status: "ready", range } : { status: "unavailable" };
-      } catch {
-        entries[sym].fundamental = { status: "unavailable" };
-      }
-    });
-
-    const computedToday = Object.values(entries).filter((e) => e.fundamental !== undefined).length;
-
-    const response: EntryRangeResponse = {
-      asOf: new Date().toISOString(),
-      totalSymbols: symbols.length,
-      computedToday,
-      entries,
-    };
-    return NextResponse.json(response);
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Unknown error computing entry ranges" },
-      { status: 500 }
-    );
-  }
-}
+  },
+  { tabs: "markets", rateLimit: { bucket: "entry-range", limit: 60, windowSec: 60 } }
+);

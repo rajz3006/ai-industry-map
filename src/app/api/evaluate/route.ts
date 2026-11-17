@@ -5,6 +5,8 @@ import { AlpacaError } from "@/lib/alpaca";
 import { evaluateSymbol } from "@/lib/evaluation/score";
 import { loadEvaluationBars } from "@/lib/evaluation/evalBars";
 import { BULK_PREVIEW_OPTIONS, FULL_EVAL_OPTIONS, type EvaluationResult } from "@/lib/evaluation/types";
+import { withAuth } from "@/lib/auth/guard";
+import { publicErrorMessage } from "@/lib/safeError";
 
 // Defense in depth for the serverless execution ceiling on Vercel: bulk mode now runs the
 // "fast" preview path (see computeEvaluation below), which measured well under this limit for
@@ -105,53 +107,56 @@ export interface BulkEvaluationRow {
  * symbols in src/data/tickers.ts's allUSSymbols, for the table's at-a-glance Score/Verdict
  * columns without a per-row click.
  */
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const symbolParam = searchParams.get("symbol");
+export const GET = withAuth(
+  async (request) => {
+    const { searchParams } = new URL(request.url);
+    const symbolParam = searchParams.get("symbol");
 
-  try {
-    if (symbolParam) {
-      const symbol = symbolParam.toUpperCase();
-      if (!allUSSymbols.includes(symbol)) {
-        return NextResponse.json({ error: `Unknown symbol: ${symbol}` }, { status: 404 });
+    try {
+      if (symbolParam) {
+        const symbol = symbolParam.toUpperCase();
+        if (!allUSSymbols.includes(symbol)) {
+          return NextResponse.json({ error: `Unknown symbol: ${symbol}` }, { status: 404 });
+        }
+        const result = await getOrComputeEvaluation(symbol, "full");
+        return NextResponse.json(result);
       }
-      const result = await getOrComputeEvaluation(symbol, "full");
-      return NextResponse.json(result);
+
+      // Bulk/lightweight mode: no `symbol` param, or `symbols=all` (the only documented value).
+      const results = await mapWithConcurrency(allUSSymbols, BULK_CONCURRENCY, async (symbol): Promise<EvaluationResult> => {
+        try {
+          return await getOrComputeEvaluation(symbol, "fast");
+        } catch (err) {
+          // One symbol's total failure shouldn't take down the whole bulk response — surface it
+          // as an honest "unknown" row instead of dropping it or 500ing the whole request.
+          return {
+            symbol,
+            asOf: new Date().toISOString(),
+            compositeScore: 2.5,
+            compositeVerdict: "unknown",
+            riskReward: null,
+            steps: [],
+            dataWarnings: [`Evaluation failed for ${symbol}: ${publicErrorMessage(err, "unexpected error")}`],
+          };
+        }
+      });
+
+      const rows: BulkEvaluationRow[] = results.map((r) => ({
+        symbol: r.symbol,
+        compositeScore: r.compositeScore,
+        compositeVerdict: r.compositeVerdict,
+        riskReward: r.riskReward,
+        asOf: r.asOf,
+      }));
+
+      return NextResponse.json(rows);
+    } catch (err) {
+      const status = err instanceof AlpacaError ? err.status ?? 502 : 500;
+      return NextResponse.json(
+        { error: publicErrorMessage(err, "Unknown error computing evaluation") },
+        { status }
+      );
     }
-
-    // Bulk/lightweight mode: no `symbol` param, or `symbols=all` (the only documented value).
-    const results = await mapWithConcurrency(allUSSymbols, BULK_CONCURRENCY, async (symbol): Promise<EvaluationResult> => {
-      try {
-        return await getOrComputeEvaluation(symbol, "fast");
-      } catch (err) {
-        // One symbol's total failure shouldn't take down the whole bulk response — surface it
-        // as an honest "unknown" row instead of dropping it or 500ing the whole request.
-        return {
-          symbol,
-          asOf: new Date().toISOString(),
-          compositeScore: 2.5,
-          compositeVerdict: "unknown",
-          riskReward: null,
-          steps: [],
-          dataWarnings: [`Evaluation failed for ${symbol}: ${err instanceof Error ? err.message : String(err)}`],
-        };
-      }
-    });
-
-    const rows: BulkEvaluationRow[] = results.map((r) => ({
-      symbol: r.symbol,
-      compositeScore: r.compositeScore,
-      compositeVerdict: r.compositeVerdict,
-      riskReward: r.riskReward,
-      asOf: r.asOf,
-    }));
-
-    return NextResponse.json(rows);
-  } catch (err) {
-    const status = err instanceof AlpacaError ? err.status ?? 502 : 500;
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Unknown error computing evaluation" },
-      { status }
-    );
-  }
-}
+  },
+  { tabs: "evaluator", rateLimit: { bucket: "evaluate", limit: 60, windowSec: 3600 } }
+);

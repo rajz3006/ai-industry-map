@@ -55,15 +55,24 @@ export async function fetchEarningsHistory(symbol: string): Promise<AVQuarterlyE
     throw new AlphaVantageError("ALPHA_VANTAGE_API_KEY is not configured on the server.");
   }
   const qs = new URLSearchParams({ function: "EARNINGS", symbol, apikey: key });
-  const res = await fetch(`${BASE_URL}?${qs.toString()}`, { cache: "no-store" });
-  if (!res.ok) {
-    throw new AlphaVantageError(`Alpha Vantage request failed (${res.status}) for EARNINGS/${symbol}`);
+  let data: AVResponse;
+  try {
+    const res = await fetch(`${BASE_URL}?${qs.toString()}`, { cache: "no-store" });
+    if (!res.ok) {
+      throw new AlphaVantageError(`Alpha Vantage request failed (${res.status}) for EARNINGS/${symbol}`);
+    }
+    data = (await res.json()) as AVResponse;
+  } catch (err) {
+    if (err instanceof AlphaVantageError) throw err;
+    // Network / JSON-parse errors can quote the request URL (which carries `apikey=`) or the body.
+    throw new AlphaVantageError("Alpha Vantage request could not be completed.");
   }
-  const data = (await res.json()) as AVResponse;
   const notice = data?.Note ?? data?.Information;
   if (typeof notice === "string" && notice.trim()) {
+    // Alpha Vantage's notice text quotes the API key it was called with. It must never be put in
+    // an error message: this error's message is shown to users and cached with the response.
     throw new AlphaVantageError(
-      `Alpha Vantage notice for ${symbol}: ${notice.slice(0, 200)}`,
+      "Alpha Vantage did not serve this request (daily rate limit reached or key not accepted).",
       true
     );
   }

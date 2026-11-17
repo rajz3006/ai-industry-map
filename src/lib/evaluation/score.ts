@@ -15,6 +15,7 @@ import { scoreManagement } from "./scoreManagement";
 import { scoreTechnicals } from "./scoreTechnicals";
 import { scoreNews } from "./scoreNews";
 import { computeComposite, computeRiskReward } from "./composite";
+import { publicErrorMessage } from "@/lib/safeError";
 
 function toStepScore(step: StepNumber, computation: StepComputation): StepScore {
   return {
@@ -56,7 +57,7 @@ async function safeStep(step: StepNumber, label: string, run: () => Promise<Step
     const computation = await run();
     return { stepScore: toStepScore(step, computation), warnings: computation.warnings };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = publicErrorMessage(err, "unexpected error");
     return {
       stepScore: {
         step,
@@ -99,7 +100,7 @@ export async function evaluateSymbol(
     technicalsStep = toStepScore(6, computation);
     dataWarnings.push(...computation.warnings);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = publicErrorMessage(err, "unexpected error");
     technicalsStep = {
       step: 6,
       name: STEP_NAMES[6],
@@ -126,7 +127,7 @@ export async function evaluateSymbol(
     }
   } catch (err) {
     riskReward = null;
-    dataWarnings.push(`Risk/reward computation threw an unexpected error for ${sym}: ${err instanceof Error ? err.message : String(err)}`);
+    dataWarnings.push(`Risk/reward computation threw an unexpected error for ${sym}: ${publicErrorMessage(err, "unexpected error")}`);
   }
 
   const compositeStep: StepScore = {

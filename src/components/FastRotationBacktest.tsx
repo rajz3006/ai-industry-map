@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useFastRotationBacktest } from "@/hooks/useFastRotationBacktest";
+import { useIsAdmin } from "./SessionProvider";
 import type { BacktestResult, ClosedTrade, OpenPositionResult, SelectionVariant } from "@/lib/fastRotationBacktest";
 import { changeDirection, formatChangePercent, formatDate, formatPrice, formatSignedDollars } from "@/lib/format";
 
@@ -79,6 +80,7 @@ function pnlBucket(pnl: number, scale: number): string {
 }
 
 export default function FastRotationBacktest() {
+  const isAdmin = useIsAdmin(); // only the admin has the Trade Desk tab the intro refers to
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   const { data, loading, error, run } = useFastRotationBacktest();
   const [activeVariant, setActiveVariant] = useState<SelectionVariant>("raw");
@@ -168,8 +170,14 @@ export default function FastRotationBacktest() {
           <b>Historical simulation, not a live strategy.</b> Buys the day&rsquo;s biggest losers near the close,
           stops out at a tight fixed % or sells at a fixed % target, and recycles freed cash into the next day&rsquo;s
           candidates. Fills are simulated at the exact close/low/high of each daily bar (IEX feed) — real slippage
-          isn&rsquo;t modeled, and results reflect whatever market regime the chosen window fell in. A separate,
-          slower strategy (fixed +10%/+20% rule) runs in the Trade Desk tab — this one is its own sleeve.
+          isn&rsquo;t modeled, and results reflect whatever market regime the chosen window fell in.
+          {isAdmin && (
+            <>
+              {" "}
+              A separate, slower strategy (fixed +10%/+20% rule) runs in the Trade Desk tab — this one is its own
+              sleeve.
+            </>
+          )}
         </p>
       </div>
 

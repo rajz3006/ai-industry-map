@@ -135,7 +135,11 @@ export async function alpacaSubmitBracketOrder(params: SubmitBracketOrderParams)
     cache: "no-store",
   });
   if (!res.ok) {
-    const detail = await res.text().catch(() => "");
+    // Exception to the "never forward upstream response text" rule (src/lib/safeError.ts): Alpaca's
+    // body says WHY an order was rejected (buying power, market closed…), and the only caller is
+    // /api/trading/order, which is admin-only — the owner reading their own broker's answer.
+    // Do not reuse this pattern in anything a non-admin can reach.
+    const detail = (await res.text().catch(() => "")).slice(0, 500);
     throw new AlpacaError(`Alpaca order request failed (${res.status})${detail ? `: ${detail}` : ""}`, res.status);
   }
   return (await res.json()) as AlpacaOrderResponse;

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useClosingCandidates } from "@/hooks/useClosingCandidates";
+import { useIsAdmin } from "./SessionProvider";
 import {
   computePositionSize,
   computeRMultiple,
@@ -102,6 +103,9 @@ export default function ClosingBell({ onOpenStock }: { onOpenStock: (symbol: str
   const [draftFilters, setDraftFilters] = useState<ClosingFilters>(DEFAULT_FILTERS);
   const [filtersLoaded, setFiltersLoaded] = useState(false);
   const { data, loading, error, refresh } = useClosingCandidates(appliedFilters);
+  // Order entry goes to the owner's paper-trading account (/api/trading/order, admin only).
+  // Everyone else gets the same ticket as a sizing calculator, with no way to submit it.
+  const isAdmin = useIsAdmin();
 
   const [prefs, setPrefs] = useState<TicketPrefs>(DEFAULT_PREFS);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
@@ -194,6 +198,7 @@ export default function ClosingBell({ onOpenStock }: { onOpenStock: (symbol: str
   const filterSummary = `${dropBasisLabel} · fundamentals ≥ ${activeFilters.minFundamentals} · valuation ≥ ${activeFilters.minValuation} · technicals ≥ ${activeFilters.minTechnicals}`;
 
   async function placeOrder() {
+    if (!isAdmin) return;
     if (!selected || !ticket || !("size" in ticket) || !ticket.size || ticket.size.shares <= 0) return;
     setPlacing(true);
     setPlaceResult(null);
@@ -235,8 +240,8 @@ export default function ClosingBell({ onOpenStock }: { onOpenStock: (symbol: str
             <b>fundamentals</b> (financial-statement quality), <b>valuation</b> (not obviously overpriced for the
             dip), and <b>technicals</b> (chart indicators) all clear your thresholds. It is a screening tool that
             narrows a watchlist, <b>not a recommendation</b> — a dip can keep dipping, and today&rsquo;s price can
-            still move before the bell. Nothing here is investment advice, and orders placed from the ticket below
-            are paper trades.
+            still move before the bell. Nothing here is investment advice
+            {isAdmin ? ", and orders placed from the ticket below are paper trades." : "."}
           </p>
         </div>
         <div className="cb-clock-wrap">
@@ -382,8 +387,10 @@ export default function ClosingBell({ onOpenStock }: { onOpenStock: (symbol: str
           </div>
           <p className="cb-ticket-note">
             Entry defaults to the last price ({formatPrice(selected.price, selected.symbol)}). Tune the risk, profit
-            target, and stop below — the ticket recomputes size and reward:risk live. Placing an order submits a paper
-            bracket trade, visible on the Trade Desk tab.
+            target, and stop below — the ticket recomputes size and reward:risk live.
+            {isAdmin
+              ? " Placing an order submits a paper bracket trade, visible on the Trade Desk tab."
+              : " It is a sizing calculator only: nothing is submitted anywhere."}
           </p>
           <div className="cb-ticket-inputs">
             <label className="cb-field">
@@ -478,13 +485,15 @@ export default function ClosingBell({ onOpenStock }: { onOpenStock: (symbol: str
           )}
 
           <div className="cb-ticket-actions">
-            <button
-              className="cb-place-btn"
-              disabled={placing || !ticket || !("size" in ticket) || !ticket.size || ticket.size.shares <= 0}
-              onClick={placeOrder}
-            >
-              {placing ? "Placing…" : "Place paper trade"}
-            </button>
+            {isAdmin && (
+              <button
+                className="cb-place-btn"
+                disabled={placing || !ticket || !("size" in ticket) || !ticket.size || ticket.size.shares <= 0}
+                onClick={placeOrder}
+              >
+                {placing ? "Placing…" : "Place paper trade"}
+              </button>
+            )}
             <button className="cb-refresh-btn" onClick={() => onOpenStock(selected.symbol)}>
               Open {selected.symbol} detail
             </button>

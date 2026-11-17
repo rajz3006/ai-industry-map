@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { withAuth } from "@/lib/auth/guard";
+import { getOrLoad } from "@/lib/sharedCache";
 import { cacheGet, cacheSet, finnhubGet, getFinnhubKey } from "@/lib/finnhub";
 import { alpacaGetBars, getAlpacaCreds, type AlpacaBar } from "@/lib/alpaca";
 import { fetchEarningsHistory, getAlphaVantageKey } from "@/lib/alphavantage";
@@ -16,6 +18,8 @@ import {
   type GapZone,
 } from "@/lib/indicators";
 import type { NewsResult } from "@/app/api/news/route";
+import { publicErrorMessage } from "@/lib/safeError";
+import { servedSymbolOrNull, UNKNOWN_SYMBOL_ERROR } from "@/lib/servedSymbols";
 
 /** One past earnings report with its surrounding price action. */
 export interface QuarterPlay {
@@ -215,21 +219,9 @@ function barsToDated(raw: AlpacaBar[]): DatedBar[] {
     .sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
-export async function GET(req: NextRequest) {
-  const symbol = req.nextUrl.searchParams.get("symbol")?.trim().toUpperCase();
-
-  if (!symbol || !/^[A-Z0-9.\-]{1,12}$/.test(symbol)) {
-    return NextResponse.json({ error: "Missing or invalid 'symbol' query param" }, { status: 400 });
-  }
-
-  const cacheKey = `earnings-research:${symbol}`;
-  const cached = cacheGet<EarningsResearchResult>(cacheKey);
-  if (cached) {
-    return NextResponse.json(cached, {
-      headers: { "Cache-Control": "s-maxage=1800, stale-while-revalidate=3600" },
-    });
-  }
-
+/** Builds the research payload from upstream (Alpha Vantage, Finnhub, Alpaca). Each source
+ * failing only adds a note to `unavailable` — this never throws for an upstream error. */
+async function buildResearch(symbol: string): Promise<EarningsResearchResult> {
   const unavailable: string[] = [];
   let rows: FinnhubEarningsRow[] = [];
   let bars: DatedBar[] = [];
@@ -267,7 +259,7 @@ export async function GET(req: NextRequest) {
       }
     } catch (err) {
       unavailable.push(
-        `Earnings history unavailable: ${err instanceof Error ? err.message : "unknown error"}`
+        `Earnings history unavailable: ${publicErrorMessage(err, "unknown error")}`
       );
       cacheSet(avHistoryKey, [], AV_NEGATIVE_TTL_MS);
     }
@@ -301,7 +293,7 @@ export async function GET(req: NextRequest) {
       nextDate = dates.find((d) => d > todayStr) ?? null;
     } catch (err) {
       unavailable.push(
-        `Next earnings date unavailable: ${err instanceof Error ? err.message : "unknown error"}`
+        `Next earnings date unavailable: ${publicErrorMessage(err, "unknown error")}`
       );
     }
   } else {
@@ -325,7 +317,7 @@ export async function GET(req: NextRequest) {
       if (!bars.length) unavailable.push("Price history unavailable: no daily bars returned.");
     } catch (err) {
       unavailable.push(
-        `Price history unavailable: ${err instanceof Error ? err.message : "unknown error"}`
+        `Price history unavailable: ${publicErrorMessage(err, "unknown error")}`
       );
     }
   } else {
@@ -392,7 +384,7 @@ export async function GET(req: NextRequest) {
       news = pickNews(items);
     } catch (err) {
       unavailable.push(
-        `Company news unavailable: ${err instanceof Error ? err.message : "unknown error"}`
+        `Company news unavailable: ${publicErrorMessage(err, "unknown error")}`
       );
     }
   } else {
@@ -420,8 +412,37 @@ export async function GET(req: NextRequest) {
     unavailable,
     fetchedAt: Math.floor(Date.now() / 1000),
   };
-  cacheSet(cacheKey, result, RESEARCH_TTL_MS);
-  return NextResponse.json(result, {
-    headers: { "Cache-Control": "s-maxage=1800, stale-while-revalidate=3600" },
-  });
+  return result;
 }
+
+// A payload where a whole source failed (rate limit, outage, missing key) is kept only this
+// long, so one bad moment is not served for the full 24 hours.
+const DEGRADED_TTL_MS = 60 * 60 * 1000;
+// "v2": entries cached under the old key could contain an Alpha Vantage notice quoting the API
+// key (fixed in src/lib/alphavantage.ts). Changing the key means none of them is ever served.
+const RESEARCH_CACHE_KEY = "earnings-research:v2";
+
+export const GET = withAuth(
+  async (req) => {
+    const raw = req.nextUrl.searchParams.get("symbol");
+    if (!raw?.trim()) {
+      return NextResponse.json({ error: "Missing or invalid 'symbol' query param" }, { status: 400 });
+    }
+    // Refused before any upstream call (Alpha Vantage allows 25 a day): see src/lib/servedSymbols.ts.
+    const symbol = servedSymbolOrNull(raw);
+    if (!symbol) return NextResponse.json({ error: UNKNOWN_SYMBOL_ERROR }, { status: 400 });
+
+    // Shared across users AND server instances (KV): Alpha Vantage allows 25 requests a day for
+    // the whole app, so a symbol's research must not be rebuilt per user or per cold start.
+    const { value } = await getOrLoad<EarningsResearchResult>(
+      `${RESEARCH_CACHE_KEY}:${symbol}`,
+      RESEARCH_TTL_MS,
+      () => buildResearch(symbol),
+      { ttlMsFor: (r) => (r.unavailable.some((note) => note.includes("unavailable:")) ? DEGRADED_TTL_MS : undefined) }
+    );
+    return NextResponse.json(value);
+  },
+  // Opened from the stock drawer on every tab, hence anyTab. Hourly cap per user protects the
+  // shared Alpha Vantage quota (cached symbols still count, but cost nothing upstream).
+  { anyTab: true, rateLimit: { bucket: "earnings-research", limit: 60, windowSec: 3600 } }
+);

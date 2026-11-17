@@ -7,6 +7,7 @@ import type { QuoteMap } from "@/hooks/useQuotes";
 import { useNowTick } from "@/hooks/useNowTick";
 import { useEntryRanges } from "@/hooks/useEntryRanges";
 import { EntryRangeCell } from "./EntryRangeCell";
+import { useHasTab, useIsAdmin } from "./SessionProvider";
 import type { FundamentalRange } from "@/lib/evaluation/entryRange";
 import type { TechnicalRange } from "@/lib/evaluation/technicalRange";
 import {
@@ -82,7 +83,12 @@ export default function MarketsTable({
   useNowTick(10_000); // keeps the "updated Xs/m ago" text below fresh
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "chgPct", dir: -1 });
   const [category, setCategory] = useState<string>(ALL_CATEGORIES);
-  const { data: entryRangeData } = useEntryRanges();
+  // The entry-range columns are served by /api/entry-range, which the server opens to holders
+  // of the Markets tab (this table is its only caller).
+  const showEntryRanges = useHasTab("markets");
+  const canOpenMap = useHasTab("network");
+  const isAdmin = useIsAdmin();
+  const { data: entryRangeData } = useEntryRanges(showEntryRanges);
 
   const rows = useMemo(() => {
     return allTickerRows.map((r) => {
@@ -223,6 +229,7 @@ export default function MarketsTable({
           {formatPollLabel(pollMs)}
         </span>
       </div>
+      {showEntryRanges && (
       <p className="mk-entry-note">
         Two independent entry-range reads, kept separate on purpose so you can see whether they agree.{" "}
         <b>Fundamental range</b> is a Buffett-style intrinsic-value band — the business&rsquo;s own owner
@@ -233,7 +240,7 @@ export default function MarketsTable({
         and anchored VWAP in confluence, shifted by the buyer-vs-seller money-flow read (Chaikin Money
         Flow, up/down volume, OBV) and sized by ATR. Recomputed live every refresh. Hover any range for
         the full methodology breakdown; the ✓/∼ seal tells you whether the inputs were verified or
-        estimated. Neither uses risk/reward sizing (that&rsquo;s the Trade Desk&rsquo;s job). &ldquo;Touched&rdquo;
+        estimated. Neither uses risk/reward sizing{isAdmin && <> (that&rsquo;s the Trade Desk&rsquo;s job)</>}. &ldquo;Touched&rdquo;
         means today&rsquo;s low reached the zone&rsquo;s center — a reference point, not a recommendation.
         {entryRangeData && entryRangeData.computedToday < entryRangeData.totalSymbols && (
           <span className="mk-entry-progress">
@@ -242,6 +249,7 @@ export default function MarketsTable({
           </span>
         )}
       </p>
+      )}
       <div className="mk-categories" role="tablist" aria-label="Filter by category">
         {categories.map((c) => (
           <button
@@ -272,12 +280,16 @@ export default function MarketsTable({
                 Change
               </th>
               <th className="num">Day range</th>
-              <th className="num" onClick={() => toggleSort("fundEntry")}>
-                Fundamental range
-              </th>
-              <th className="num" onClick={() => toggleSort("techEntry")}>
-                Technical range
-              </th>
+              {showEntryRanges && (
+                <>
+                  <th className="num" onClick={() => toggleSort("fundEntry")}>
+                    Fundamental range
+                  </th>
+                  <th className="num" onClick={() => toggleSort("techEntry")}>
+                    Technical range
+                  </th>
+                </>
+              )}
               <th onClick={() => toggleSort("asOf")}>As of</th>
             </tr>
           </thead>
@@ -287,12 +299,13 @@ export default function MarketsTable({
               const clickable = r.isUS;
               return (
                 <tr key={r.nodeId + r.symbol}>
-                  <td
-                    className="co"
-                    onClick={() => onSelectNode(r.nodeId)}
-                  >
-                    {r.name}
-                  </td>
+                  {canOpenMap ? (
+                    <td className="co" onClick={() => onSelectNode(r.nodeId)}>
+                      {r.name}
+                    </td>
+                  ) : (
+                    <td>{r.name}</td>
+                  )}
                   <td className="exch">{r.layer}</td>
                   <td>
                     {r.symbol}
@@ -329,6 +342,8 @@ export default function MarketsTable({
                       <span className="exch">—</span>
                     )}
                   </td>
+                  {showEntryRanges && (
+                  <>
                   <td className="num">
                     {!r.isUS ? (
                       <span className="exch">N/A</span>
@@ -363,6 +378,8 @@ export default function MarketsTable({
                       <span className="exch">computing…</span>
                     )}
                   </td>
+                  </>
+                  )}
                   <td className="exch">
                     {r.isUS ? (typeof r.timestamp === "number" ? formatTimestamp(r.timestamp) : "—") : "N/A"}
                   </td>

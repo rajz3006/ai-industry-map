@@ -3,6 +3,7 @@
 // it's a distinct response shape, not a batch — only the batch path is shared here.
 
 import { cacheGet, cacheSet, finnhubGet, getFinnhubKey, mapWithConcurrency } from "@/lib/finnhub";
+import { publicErrorMessage } from "@/lib/safeError";
 
 export interface EarningsEvent {
   date: string;
@@ -77,7 +78,7 @@ export async function fetchEarnings(symbol: string): Promise<EarningsResult | { 
     cacheSet(cacheKey, result, CACHE_TTL_MS);
     return result;
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Unknown error fetching earnings" };
+    return { error: publicErrorMessage(err, "Unknown error fetching earnings") };
   }
 }
 

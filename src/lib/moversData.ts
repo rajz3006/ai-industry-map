@@ -6,6 +6,7 @@
 import { alpacaGetMultiBars, type AlpacaBar } from "@/lib/alpaca";
 import { allTickerRows } from "@/data/tickers";
 import { nodeById } from "@/data/industry-map";
+import { getOrLoad } from "@/lib/sharedCache";
 
 export interface SessionMoverRow extends MoverRow {
   close: number;
@@ -44,9 +45,6 @@ export interface BarSet {
   dates: string[]; // ascending, distinct NY trading dates across the whole set
 }
 
-let cache: { data: BarSet; fetchedAt: number } | null = null;
-let longCache: { data: BarSet; fetchedAt: number } | null = null;
-
 async function fetchBarSet(lookbackDays: number): Promise<BarSet> {
   const symbols = Array.from(new Set(allTickerRows.filter((r) => r.isUS).map((r) => r.symbol)));
   const now = Date.now();
@@ -73,21 +71,19 @@ async function fetchBarSet(lookbackDays: number): Promise<BarSet> {
   return { bySymbol, dates };
 }
 
+// Both sets go through the shared cache for its in-flight de-duplication (a burst of requests on
+// a cold instance used to fire one multi-page Alpaca request EACH) but stay per-process
+// (`kv: false`): a set is on the order of megabytes of bars (estimate, not measured), and writing that to the KV every 15 minutes would
+// burn the free-tier bandwidth for a call that costs a couple of Alpaca requests per instance.
 export async function loadBarSet(): Promise<BarSet> {
-  if (cache && Date.now() - cache.fetchedAt < CACHE_TTL_MS) return cache.data;
-  const data = await fetchBarSet(LOOKBACK_DAYS);
-  cache = { data, fetchedAt: Date.now() };
-  return data;
+  return (await getOrLoad("bars:movers", CACHE_TTL_MS, () => fetchBarSet(LOOKBACK_DAYS), { kv: false })).value;
 }
 
 /** The long-window set (~13 months) backing the entry-range route, whose volume profile
  * promises a trailing 12 months / 252 sessions — the 190-day movers set silently starved
  * that to ~130 sessions. Separate cache so neither consumer perturbs the other. */
 export async function loadLongBarSet(): Promise<BarSet> {
-  if (longCache && Date.now() - longCache.fetchedAt < CACHE_TTL_MS) return longCache.data;
-  const data = await fetchBarSet(LOOKBACK_DAYS_LONG);
-  longCache = { data, fetchedAt: Date.now() };
-  return data;
+  return (await getOrLoad("bars:long", CACHE_TTL_MS, () => fetchBarSet(LOOKBACK_DAYS_LONG), { kv: false })).value;
 }
 
 /**

@@ -16,11 +16,25 @@ export interface UseQuotesResult {
   loading: boolean;
   /** How many of the currently-requested symbols have a result in this fetch cycle so far. */
   progress: QuoteProgress;
-  /** When the last fetch cycle (all chunks) finished, or null before the first one completes. */
+  /**
+   * How fresh the prices on screen are, or null before the first fetch cycle completes: the time
+   * the server fetched its shared snapshot upstream (X-Quotes-As-Of) when the server reports it,
+   * otherwise the time this browser's last fetch cycle finished.
+   */
   lastUpdatedAt: number | null;
 }
 
 const CACHE_KEY = "aimap:quotes-cache:v1";
+// Epoch ms at which the server fetched the quotes it is serving (one shared snapshot per
+// admin-set interval, the same for every user).
+const AS_OF_HEADER = "X-Quotes-As-Of";
+
+function readAsOf(res: Response | null): number | null {
+  const raw = res?.headers.get(AS_OF_HEADER);
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 // Don't resurrect very old data as if it were fresh — past this age, start empty instead
 // of showing hours/days-stale prices while the live fetch is still in flight.
 const CACHE_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -52,7 +66,8 @@ function writeCache(quotes: QuoteMap, at: number): void {
 }
 
 /**
- * Polls /api/quote for the given US-listed symbols every `intervalMs` while `symbols` is
+ * Polls /api/quote for the given US-listed symbols every `intervalMs` (the admin-set app-wide
+ * interval from the session — see usePollingInterval) while `symbols` is
  * non-empty, fetching in small chunks so results fill in progressively instead of one
  * all-or-nothing request. Pass `intervalMs <= 0` to fetch once (on mount / when the symbol
  * set changes) without repeating. Symbols should be limited to what's currently visible —
@@ -96,12 +111,19 @@ export function useQuotes(symbols: string[], intervalMs: number): UseQuotesResul
       setLoading(true);
       let loaded = 0;
       const merged: QuoteMap = {};
+      // Oldest snapshot time across this cycle's chunks; `asOfKnown` turns false if any chunk
+      // came back without the header (older server, or the chunk failed).
+      let oldestAsOf = Infinity;
+      let asOfKnown = true;
       setProgress({ loaded: 0, total: symbolList.length });
       await fetchInChunks<QuoteMap>(
         symbolList,
         (chunk) => `/api/quote?symbols=${encodeURIComponent(chunk.join(","))}`,
-        (data, chunk) => {
+        (data, chunk, res) => {
           if (cancelled) return;
+          const asOf = readAsOf(res);
+          if (asOf === null) asOfKnown = false;
+          else oldestAsOf = Math.min(oldestAsOf, asOf);
           loaded += chunk.length;
           Object.assign(merged, data);
           setQuotes((prev) => ({ ...prev, ...data }));
@@ -112,9 +134,11 @@ export function useQuotes(symbols: string[], intervalMs: number): UseQuotesResul
       );
       if (!cancelled) {
         setLoading(false);
-        const now = Date.now();
-        setLastUpdatedAt(now);
-        writeCache(merged, now);
+        // "Prices updated …" must describe the data, not this request: with a shared server
+        // snapshot a fetch that finished just now can still be carrying minutes-old prices.
+        const at = asOfKnown && Number.isFinite(oldestAsOf) ? Math.min(oldestAsOf, Date.now()) : Date.now();
+        setLastUpdatedAt(at);
+        writeCache(merged, at);
       }
     }
 
