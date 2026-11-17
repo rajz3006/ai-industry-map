@@ -5,6 +5,7 @@ import { nodeById } from "@/data/industry-map";
 import { allTickerRows } from "@/data/tickers";
 import type { EarningsMap } from "@/app/api/earnings/route";
 import { formatRelativeTime } from "@/lib/format";
+import { usEasternDate } from "@/lib/earningsSplit";
 import { useNowTick } from "@/hooks/useNowTick";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -59,7 +60,7 @@ export default function EarningsCalendar({
   const year = cursor.getUTCFullYear();
   const month = cursor.getUTCMonth();
   const weeks = useMemo(() => monthWeeks(year, month), [year, month]);
-  const todayKey = toDateKey(today);
+  const todayKey = usEasternDate(today);
   const currentMonthKey = `${year}-${month}`;
 
   const eventsByDate = useMemo(() => {

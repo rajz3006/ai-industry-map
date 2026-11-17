@@ -7,6 +7,7 @@ import { useMovers } from "@/hooks/useMovers";
 import { useFilings } from "@/hooks/useFilings";
 import type { EarningsMap } from "@/app/api/earnings/route";
 import { changeDirection, formatChangePercent, formatDate } from "@/lib/format";
+import { usEasternDate } from "@/lib/earningsSplit";
 import { useHasTab } from "./SessionProvider";
 
 // A layer averaging less than this is normal day-to-day noise, not "today's theme" —
@@ -72,7 +73,7 @@ export default function CatalystRadar({
   }, [moversData]);
 
   const upcomingEarnings = useMemo(() => {
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayKey = usEasternDate();
     const cutoffKey = addDays(new Date(), UPCOMING_EARNINGS_DAYS).toISOString().slice(0, 10);
     const rows: { symbol: string; nodeId: string; name: string; layer: string; date: string }[] = [];
     const seen = new Set<string>();

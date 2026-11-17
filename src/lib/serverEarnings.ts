@@ -4,6 +4,7 @@
 
 import { cacheGet, cacheSet, finnhubGet, getFinnhubKey, mapWithConcurrency } from "@/lib/finnhub";
 import { publicErrorMessage } from "@/lib/safeError";
+import { splitEarningsRows, usEasternDate } from "@/lib/earningsSplit";
 
 export interface EarningsEvent {
   date: string;
@@ -58,9 +59,8 @@ export async function fetchEarnings(symbol: string): Promise<EarningsResult | { 
       to: fmt(to),
     });
     const rows = (data.earningsCalendar ?? []).slice().sort((a, b) => (a.date < b.date ? -1 : 1));
-    const todayStr = fmt(today);
-    const past = rows.filter((r) => r.date <= todayStr);
-    const future = rows.filter((r) => r.date > todayStr);
+    // Today (US Eastern) counts as upcoming, so a company reporting today is not skipped.
+    const { previous, next } = splitEarningsRows(rows, usEasternDate(today));
 
     const toEvent = (r: FinnhubEarningsRow): EarningsEvent => ({
       date: r.date,
@@ -72,8 +72,8 @@ export async function fetchEarnings(symbol: string): Promise<EarningsResult | { 
     });
 
     const result: EarningsResult = {
-      previous: past.length ? toEvent(past[past.length - 1]) : null,
-      next: future.length ? toEvent(future[0]) : null,
+      previous: previous ? toEvent(previous) : null,
+      next: next ? toEvent(next) : null,
     };
     cacheSet(cacheKey, result, CACHE_TTL_MS);
     return result;
