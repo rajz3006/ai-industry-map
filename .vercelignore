@@ -1,2 +1,5 @@
 # Large local research data — not needed at build/runtime
 /research
+
+# Local-only day-trade desk: a symlink into /research (excluded above), so it cannot build on Vercel
+/public/day-trade-desk.html
