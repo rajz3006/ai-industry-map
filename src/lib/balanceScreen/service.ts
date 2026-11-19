@@ -24,9 +24,16 @@ export const SCREEN_VERSION = 1;
 
 const RECHECK_MS = 6 * 60 * 60 * 1000;
 const CHECKS_PER_REQUEST = 30;
-const COMPUTES_PER_REQUEST = 5;
+// Each compute downloads a company's whole XBRL history (several MB up to tens of MB), which is the
+// slow part. Work in parallel and stop STARTING new ones once the time budget is spent, so a request
+// returns well inside the route's 60 s limit with whatever finished; the client asks again at once.
+const COMPUTES_PER_REQUEST = 16;
 const CHECK_CONCURRENCY = 4;
-const COMPUTE_CONCURRENCY = 2;
+const COMPUTE_CONCURRENCY = 4;
+const COMPUTE_BUDGET_MS = 35_000;
+// A failed download is remembered briefly so reloading the page does not re-download the same
+// 20 MB file for a symbol that keeps failing.
+const FAILURE_BACKOFF_SECONDS = 30 * 60;
 // Not a TTL for freshness (the accession check does that): just stops abandoned symbols living forever.
 const KEEP_SECONDS = 180 * 24 * 60 * 60;
 
@@ -61,6 +68,7 @@ export interface BalanceScreenResponse {
 }
 
 const key = (symbol: string) => `balance-screen:v${SCREEN_VERSION}:${symbol}`;
+const failKey = (symbol: string) => `balance-screen:fail:v${SCREEN_VERSION}:${symbol}`;
 
 function toEntry(s: Stored): ScreenEntry {
   if (s.outcome.ok) {
@@ -93,6 +101,7 @@ async function computeAndStore(symbol: string, filing: LatestPeriodicFiling): Pr
 }
 
 export async function getBalanceScreen(): Promise<BalanceScreenResponse> {
+  const startedAt = Date.now();
   const kv = getKv();
   const symbols = Array.from(new Set(allUSSymbols.map((s) => s.toUpperCase())));
   const entries: Record<string, ScreenEntry> = {};
@@ -112,13 +121,24 @@ export async function getBalanceScreen(): Promise<BalanceScreenResponse> {
     if (v && v.version === SCREEN_VERSION) have.set(s, v);
   });
 
+  const missing = screened.filter((s) => !have.has(s));
+  const recentFailures = new Map<string, string>();
+  if (missing.length > 0) {
+    const marks = await kv.mget<{ message: string }>(missing.map(failKey));
+    missing.forEach((s, i) => {
+      const m = marks[i];
+      if (m) recentFailures.set(s, m.message);
+    });
+  }
+
   const now = Date.now();
   const toCheck: string[] = [];
   const toCompute: string[] = [];
   for (const s of screened) {
     const v = have.get(s);
-    if (!v) toCompute.push(s);
-    else if (now - v.checkedAt >= RECHECK_MS) toCheck.push(s);
+    if (!v) {
+      if (!recentFailures.has(s)) toCompute.push(s);
+    } else if (now - v.checkedAt >= RECHECK_MS) toCheck.push(s);
   }
 
   // 1. Re-check symbols whose last look is old: did a new 10-K/10-Q appear?
@@ -128,7 +148,11 @@ export async function getBalanceScreen(): Promise<BalanceScreenResponse> {
     if (!prev) return;
     try {
       const latest = await latestPeriodicFiling(s);
-      if (!latest || latest.accession === prev.accession) {
+      // Only a NEWER filing means new statements. A lookup that is the same or older (another
+      // instance's cached submissions can lag by up to 2 h) must not trigger a recompute or, worse,
+      // overwrite a newer stored result with an older one.
+      const isNewer = !!latest && (latest.filingDate > prev.filingDate || (latest.filingDate === prev.filingDate && latest.accession !== prev.accession && prev.accession !== "none"));
+      if (!latest || !isNewer) {
         const refreshed: Stored = { ...prev, checkedAt: now };
         have.set(s, refreshed);
         await kv.set(key(s), refreshed, { exSeconds: KEEP_SECONDS });
@@ -143,6 +167,7 @@ export async function getBalanceScreen(): Promise<BalanceScreenResponse> {
   // 2. Compute what is missing or out of date, a few per request.
   const batch = toCompute.slice(0, COMPUTES_PER_REQUEST);
   await mapWithConcurrency(batch, COMPUTE_CONCURRENCY, async (s) => {
+    if (Date.now() - startedAt > COMPUTE_BUDGET_MS) return; // out of time: stays pending for the next request
     try {
       const filing = await latestPeriodicFiling(s);
       if (!filing) {
@@ -162,20 +187,27 @@ export async function getBalanceScreen(): Promise<BalanceScreenResponse> {
       }
       have.set(s, await computeAndStore(s, filing));
     } catch (err) {
-      // Transient failure: not stored, so the next request retries.
-      failed.set(s, publicErrorMessage(err, "EDGAR lookup failed"));
+      // Transient failure: remembered for a while so reloads do not hammer EDGAR for the same symbol.
+      const message = publicErrorMessage(err, "EDGAR lookup failed");
+      failed.set(s, message);
+      try {
+        await kv.set(failKey(s), { message }, { exSeconds: FAILURE_BACKOFF_SECONDS });
+      } catch {
+        // best effort
+      }
     }
   });
 
   let pending = 0;
+  const attempted = new Set(batch.filter((s) => have.has(s) || failed.has(s)));
   for (const s of screened) {
     const v = have.get(s);
     if (v) {
       entries[s] = toEntry(v);
       // A changed filing that has not been recomputed yet still counts as pending.
-      if (toCompute.includes(s) && !batch.includes(s)) pending += 1;
-    } else if (failed.has(s)) {
-      entries[s] = { status: "unavailable", tier: "Not screened", reason: `${failed.get(s)} — will retry` };
+      if (toCompute.includes(s) && !attempted.has(s)) pending += 1;
+    } else if (failed.has(s) || recentFailures.has(s)) {
+      entries[s] = { status: "unavailable", tier: "Not screened", reason: `${failed.get(s) ?? recentFailures.get(s)} — will retry` };
     } else {
       pending += 1;
     }
