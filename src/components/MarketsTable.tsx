@@ -6,6 +6,10 @@ import { allTickerRows } from "@/data/tickers";
 import type { QuoteMap } from "@/hooks/useQuotes";
 import { useNowTick } from "@/hooks/useNowTick";
 import { useEntryRanges } from "@/hooks/useEntryRanges";
+import { useBalanceScreen } from "@/hooks/useBalanceScreen";
+import type { ScreenEntry } from "@/app/api/balance-screen/route";
+import { TIER_ORDER, type Tier } from "@/lib/balanceScreen/compute";
+import { HEALTH_TIES, HEALTH_TIES_ASSESSED, HEALTH_TIES_AS_OF, HEALTH_TIE_LABEL, type HealthTieLevel } from "@/data/healthTies";
 import { EntryRangeCell } from "./EntryRangeCell";
 import { useHasTab, useIsAdmin } from "./SessionProvider";
 import type { FundamentalRange } from "@/lib/evaluation/entryRange";
@@ -19,7 +23,7 @@ import {
   formatTimestamp,
 } from "@/lib/format";
 
-type SortKey = "name" | "layer" | "ticker" | "price" | "chgPct" | "range" | "fundEntry" | "techEntry" | "asOf";
+type SortKey = "name" | "layer" | "profile" | "ticker" | "price" | "chgPct" | "range" | "fundEntry" | "techEntry" | "asOf";
 
 // How today's day-low (falling back to current price before the first low is known) compares
 // to a computed entry range — purely a reference, not a buy signal.
@@ -33,6 +37,56 @@ function entryTouchStatus(dayLow: number | undefined, priceLow: number, priceHig
 }
 
 const ALL_CATEGORIES = "All";
+const ALL = "All";
+type HealthFilter = typeof ALL | HealthTieLevel | "none" | "unassessed";
+
+const TIER_HELP: Record<Tier, string> = {
+  "Durable earner": "Positive free cash flow in every recent year, worst year at least 5% margin, comfortable interest cover and debt load",
+  "Earner · mixed record": "Positive free cash flow now, but a weak year or a failed balance-sheet test in the record",
+  "Earner · peak-cycle risk": "Free cash flow margin today is over 1.5x its own multi-year median, so earnings may be near a cyclical or one-off peak",
+  "Earner · short history": "Positive free cash flow, but under 3 fiscal years of filings to judge it",
+  "Earner · leveraged": "Positive free cash flow, but interest cover under 8x or net debt over 1.5x operating cash flow",
+  Stretched: "Free cash flow near zero or under 5% of revenue: capex absorbs almost all operating cash",
+  "Borrower · debt-funded": "Negative free cash flow with positive operating cash flow and profits: the buildout leans on outside money",
+  "Borrower · pre-profit": "Negative free cash flow with no operating cash flow or a net loss",
+  Special: "Bank, asset manager, REIT or regulated utility: free cash flow does not measure these the same way",
+  "Not screened": "No usable US-GAAP filings (foreign filer, new listing, or no data)",
+};
+
+const money = (x: number | null | undefined) =>
+  x == null ? "n/a" : (x < 0 ? "-" : "") + "$" + (Math.abs(x) / 1e9).toFixed(Math.abs(x) >= 1e10 ? 0 : 1) + "B";
+const pct = (x: number | null | undefined) => (x == null ? "n/a" : (x * 100).toFixed(0) + "%");
+
+/** Plain-text tooltip for the Profile column (a native title, so it works on every row cheaply). */
+function profileTitle(e: ScreenEntry | undefined): string {
+  if (!e) return "Computing from SEC filings…";
+  if (e.status === "special") return TIER_HELP.Special + ".";
+  if (e.status === "unavailable") return TIER_HELP["Not screened"] + ". " + e.reason;
+  const r = e.result;
+  const netDebt =
+    r.netDebt == null
+      ? "n/a"
+      : r.netDebt <= 0
+        ? "none (net cash)"
+        : money(r.netDebt) + " (" + (r.netDebtToOcf?.toFixed(1) ?? "n/a") + "x operating cash flow)";
+  const lines = [
+    e.tier + " (grade " + r.grade + "): " + TIER_HELP[e.tier],
+    "Trailing 12 months to " + r.periodEnd + (r.stale ? " (stale)" : "") + ": revenue " + money(r.revenue) + ", free cash flow " + money(r.fcf) + " (" + pct(r.fcfMargin) + " margin)" + (r.capexMissing ? ", no capex line found so overstated" : ""),
+    "Net debt " + netDebt + (r.debtAssumedZero ? ", no debt found in filings" : "") + " · interest cover " + (r.interestCoverage == null ? "n/a" : r.interestCoverage.toFixed(1) + "x") + " · leases " + money(r.leaseLiabilities),
+    r.yearsOfHistory >= 3
+      ? "Fiscal-year free cash flow margin: worst " + pct(r.minMargin) + ", median " + pct(r.medianMargin) + " over " + r.yearsOfHistory + " years"
+      : "Only " + r.yearsOfHistory + " fiscal year(s) of history",
+    r.payoutExceedsFcf ? "Buybacks + dividends exceed free cash flow" : "",
+    r.debtChange != null && r.debtChange !== 0 ? "Debt changed " + money(r.debtChange) + " over about two quarters (reason not verified)" : "",
+    "From the " + e.source.form + " filed " + e.source.filingDate + "; refreshes when a new filing appears. The tier is an inference from these numbers, not the company's own statement.",
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+function healthKind(symbol: string): HealthFilter {
+  if (HEALTH_TIES[symbol]) return HEALTH_TIES[symbol].level;
+  return HEALTH_TIES_ASSESSED.has(symbol) ? "none" : "unassessed";
+}
 
 /** Tooltip content for the fundamental cell: the full methodology breakdown. */
 function fundamentalTip(range: FundamentalRange, symbol: string) {
@@ -83,12 +137,17 @@ export default function MarketsTable({
   useNowTick(10_000); // keeps the "updated Xs/m ago" text below fresh
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "chgPct", dir: -1 });
   const [category, setCategory] = useState<string>(ALL_CATEGORIES);
+  const [profile, setProfile] = useState<string>(ALL);
+  const [health, setHealth] = useState<HealthFilter>(ALL);
   // The entry-range columns are served by /api/entry-range, which the server opens to holders
   // of the Markets tab (this table is its only caller).
   const showEntryRanges = useHasTab("markets");
   const canOpenMap = useHasTab("network");
   const isAdmin = useIsAdmin();
   const { data: entryRangeData } = useEntryRanges(showEntryRanges);
+  // Cash-flow profile (earner / borrower tiers) from SEC filings; served by /api/balance-screen,
+  // which the server also opens to holders of the Markets tab.
+  const { data: screenData } = useBalanceScreen(showEntryRanges);
 
   const rows = useMemo(() => {
     return allTickerRows.map((r) => {
@@ -108,7 +167,11 @@ export default function MarketsTable({
       // "touched" on almost every row regardless of whether price action ever neared the
       // real accumulation zone.
       const techTouch = techRange ? entryTouchStatus(live?.low ?? live?.price, techRange.priceLow, techRange.referenceLevel) : null;
+      const screenEntry = screenData?.entries[r.symbol.toUpperCase()];
       return {
+        screenEntry,
+        tier: (screenEntry?.tier ?? null) as Tier | null,
+        health: healthKind(r.symbol.toUpperCase()),
         nodeId: r.nodeId,
         name: n?.name ?? r.nodeId,
         layer: n?.layer ?? "Other",
@@ -131,7 +194,7 @@ export default function MarketsTable({
         techTouch,
       };
     });
-  }, [quotes, entryRangeData]);
+  }, [quotes, entryRangeData, screenData]);
 
   const categories = useMemo(() => {
     const seen = new Set<string>();
@@ -145,9 +208,25 @@ export default function MarketsTable({
     return [ALL_CATEGORIES, ...ordered];
   }, [rows]);
 
+  // Chips for the two extra filters only list values that exist, with counts over the whole table.
+  const profileChips = useMemo(
+    () => TIER_ORDER.map((t) => ({ t, n: rows.filter((r) => r.tier === t).length })).filter((c) => c.n > 0),
+    [rows]
+  );
+  const healthChips = useMemo(() => {
+    const order: HealthFilter[] = ["revenue", "business", "customer", "none", "unassessed"];
+    return order.map((h) => ({ h, n: rows.filter((r) => r.health === h).length })).filter((c) => c.n > 0);
+  }, [rows]);
+
   const filtered = useMemo(
-    () => (category === ALL_CATEGORIES ? rows : rows.filter((r) => r.layer === category)),
-    [rows, category]
+    () =>
+      rows.filter(
+        (r) =>
+          (category === ALL_CATEGORIES || r.layer === category) &&
+          (profile === ALL || r.tier === profile) &&
+          (health === ALL || r.health === health)
+      ),
+    [rows, category, profile, health]
   );
 
   const sorted = useMemo(() => {
@@ -163,6 +242,11 @@ export default function MarketsTable({
         case "layer":
           av = a.layer;
           bv = b.layer;
+          break;
+        case "profile":
+          // Best balance sheet first when ascending; unresolved rows sort last either way.
+          av = a.tier ? TIER_ORDER.indexOf(a.tier) : undefined;
+          bv = b.tier ? TIER_ORDER.indexOf(b.tier) : undefined;
           break;
         case "ticker":
           av = a.symbol;
@@ -266,12 +350,58 @@ export default function MarketsTable({
           </button>
         ))}
       </div>
+      {showEntryRanges && (
+        <>
+          <div className="mk-categories" role="tablist" aria-label="Filter by cash-flow profile">
+            <span className="mk-filter-label" title="Computed from SEC filings: free cash flow, debt load and how steady the record is. Refreshes when a company files a new 10-K or 10-Q.">
+              Cash-flow profile
+            </span>
+            {[{ t: ALL, n: rows.length }, ...profileChips].map(({ t, n }) => (
+              <button
+                key={t}
+                className={`mk-cat ${profile === t ? "active" : ""}`}
+                role="tab"
+                aria-selected={profile === t}
+                title={t === ALL ? undefined : TIER_HELP[t as Tier]}
+                onClick={() => setProfile(t)}
+              >
+                {t}
+                {t !== ALL && <span className="mk-cat-count">{n}</span>}
+              </button>
+            ))}
+            {screenData && screenData.pending > 0 && (
+              <span className="mk-entry-progress"> Reading SEC filings: {screenData.pending} companies left…</span>
+            )}
+          </div>
+          <div className="mk-categories" role="tablist" aria-label="Filter by pharma and biotech tie">
+            <span
+              className="mk-filter-label"
+              title={`Hand-researched from each company's latest 10-K as of ${HEALTH_TIES_AS_OF}; only some symbols were assessed. Not refreshed automatically.`}
+            >
+              Pharma / biotech tie
+            </span>
+            {[{ h: ALL as HealthFilter, n: rows.length }, ...healthChips].map(({ h, n }) => (
+              <button
+                key={h}
+                className={`mk-cat ${health === h ? "active" : ""}`}
+                role="tab"
+                aria-selected={health === h}
+                onClick={() => setHealth(h)}
+              >
+                {h === ALL ? ALL : h === "none" ? "No tie found" : h === "unassessed" ? "Not assessed" : HEALTH_TIE_LABEL[h]}
+                {h !== ALL && <span className="mk-cat-count">{n}</span>}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <div style={{ overflowX: "auto" }}>
         <table className="mk-table">
           <thead>
             <tr>
               <th onClick={() => toggleSort("name")}>Company</th>
               <th onClick={() => toggleSort("layer")}>Category</th>
+              {showEntryRanges && <th onClick={() => toggleSort("profile")}>Cash-flow profile</th>}
               <th onClick={() => toggleSort("ticker")}>Ticker</th>
               <th className="num" onClick={() => toggleSort("price")}>
                 Price
@@ -307,6 +437,24 @@ export default function MarketsTable({
                     <td>{r.name}</td>
                   )}
                   <td className="exch">{r.layer}</td>
+                  {showEntryRanges && (
+                    <td className="exch mk-profile" title={profileTitle(r.screenEntry)}>
+                      {r.tier ? (
+                        <>
+                          {r.tier}
+                          {r.screenEntry?.status === "ready" && r.screenEntry.result.stale && " ⚠"}
+                          {r.health !== "none" && r.health !== "unassessed" && (
+                            <span className="mk-health" title={HEALTH_TIES[r.symbol.toUpperCase()]?.note}>
+                              {" "}
+                              ⚕
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        "computing…"
+                      )}
+                    </td>
+                  )}
                   <td>
                     {r.symbol}
                     <span className="exch"> {r.exchange}</span>

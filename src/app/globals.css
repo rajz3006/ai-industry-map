@@ -1013,6 +1013,22 @@ h1 {
   font-size: 9px;
   opacity: 0.7;
 }
+.mk-filter-label {
+  font: 500 10px "DM Mono", monospace;
+  color: var(--source);
+  align-self: center;
+  margin-right: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  cursor: help;
+}
+.mk-profile {
+  white-space: nowrap;
+  cursor: help;
+}
+.mk-health {
+  cursor: help;
+}
 .mk-head h2 {
   margin: 0 0 5px;
   font-size: 20px;

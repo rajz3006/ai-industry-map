@@ -102,6 +102,41 @@ function filingDocUrl(cik: string, accessionNumber: string, primaryDocument: str
   return `https://www.sec.gov/Archives/edgar/data/${cikNoLeadingZeros}/${accessionNoDashes}/${primaryDocument}`;
 }
 
+export interface LatestPeriodicFiling {
+  form: string;
+  filingDate: string; // YYYY-MM-DD
+  accession: string;
+}
+
+const PERIODIC_FORMS = new Set(["10-K", "10-Q", "20-F", "40-F"]);
+
+/** The most recent annual/quarterly report on EDGAR for a symbol, or null when it has none (or no
+ * CIK match). Rides the cached submissions JSON, so asking costs nothing extra when the Catalyst
+ * Radar already loaded it. Used to decide whether stored financial screens are out of date: a new
+ * accession number means new financial statements. */
+export async function latestPeriodicFiling(symbol: string): Promise<LatestPeriodicFiling | null> {
+  const entry = (await getCikMap()).get(symbol.toUpperCase());
+  if (!entry) return null;
+  const recent = await fetchSubmissions(entry.cik);
+  if (!recent) return null;
+  let best: LatestPeriodicFiling | null = null;
+  for (let i = 0; i < recent.form.length; i++) {
+    if (!PERIODIC_FORMS.has(recent.form[i])) continue;
+    const filingDate = recent.filingDate[i];
+    if (!filingDate || !recent.accessionNumber[i]) continue;
+    if (!best || filingDate > best.filingDate) best = { form: recent.form[i], filingDate, accession: recent.accessionNumber[i] };
+  }
+  return best;
+}
+
+/** Company-facts JSON (every XBRL fact the company has ever filed) for a symbol. Large — callers
+ * must reduce it to a small result immediately and never cache the raw payload. */
+export async function fetchCompanyFacts(symbol: string): Promise<unknown | null> {
+  const entry = (await getCikMap()).get(symbol.toUpperCase());
+  if (!entry) return null;
+  return secFetchJson<unknown>(`https://data.sec.gov/api/xbrl/companyfacts/CIK${entry.cik}.json`);
+}
+
 /** Fetches a Form 4's XML and returns its transaction code(s) — "P" is an open-market buy,
  * which is the only one worth surfacing (vs. "S" sale, "A" award/grant, "F" tax withholding,
  * "M" option exercise, "G" gift — all routine, not a signal). Best-effort: a parse failure
