@@ -5,6 +5,8 @@ import type { SweepListResponse, SweepListRow, SweepListSide } from "@/lib/sweep
 import InfoTip from "./InfoTip";
 import SymbolDetail from "./sweep/SymbolDetail";
 import PooledView from "./sweep/PooledView";
+import DurableView from "./sweep/DurableView";
+import { useIsAdmin } from "./SessionProvider";
 import { DataNote } from "./sweep/SymbolDetail";
 import { useSweepApi } from "./sweep/useSweepApi";
 import { px, signedR, sweepDate, tone } from "./sweep/format";
@@ -297,6 +299,10 @@ export default function SweepSetups() {
   const [view, setView] = useState<View>({ kind: "list" });
   // The list and the pooled view stay mounted once opened, so Back keeps filters and skips a reload.
   const [pooledOpened, setPooledOpened] = useState(false);
+  // Admin only: the "Durable rotation" paper bot, next to the list.
+  const isAdmin = useIsAdmin();
+  const [section, setSection] = useState<"setups" | "durable">("setups");
+  const showDurable = isAdmin && section === "durable";
 
   function go(next: View) {
     if (next.kind === "pooled") setPooledOpened(true);
@@ -309,19 +315,30 @@ export default function SweepSetups() {
     <div className="sweep-wrap">
       <div className="sweep-head">
         <h2>Sweep Setups</h2>
+        {isAdmin && (
+          <div className="sweep-chips durable-switch" role="group" aria-label="Choose a view">
+            <button className={`sweep-chip ${section === "setups" ? "active" : ""}`} aria-pressed={section === "setups"} onClick={() => setSection("setups")}>
+              Stocks
+            </button>
+            <button className={`sweep-chip ${section === "durable" ? "active" : ""}`} aria-pressed={section === "durable"} onClick={() => setSection("durable")}>
+              Durable rotation
+            </button>
+          </div>
+        )}
       </div>
-      <div hidden={view.kind !== "list"}>
+      {showDurable && <DurableView />}
+      <div hidden={showDurable || view.kind !== "list"}>
         <SweepList onOpen={(symbol) => go({ kind: "symbol", symbol, from: "list" })} onPooled={() => go({ kind: "pooled" })} />
       </div>
       {pooledOpened && (
-        <div hidden={view.kind !== "pooled"}>
+        <div hidden={showDurable || view.kind !== "pooled"}>
           <PooledView
             onBack={() => go({ kind: "list" })}
             onOpenSymbol={(symbol) => go({ kind: "symbol", symbol, from: "pooled" })}
           />
         </div>
       )}
-      {view.kind === "symbol" && (
+      {!showDurable && view.kind === "symbol" && (
         <SymbolDetail
           key={view.symbol}
           symbol={view.symbol}

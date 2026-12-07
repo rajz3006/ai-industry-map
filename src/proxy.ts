@@ -15,8 +15,9 @@ import { devDefaultsBlockRequest, SESSION_COOKIE, verifySession } from "./lib/au
 import { sanitizeNextPath } from "./lib/auth/tabs.ts";
 
 // Reachable without a session. Exact paths — nothing else under /api/auth is public.
+// /api/cron/durable is called by Vercel Cron (no cookie); the route itself checks the CRON_SECRET bearer.
 const PUBLIC_PAGES = new Set(["/login", "/signup"]);
-const PUBLIC_API = new Set(["/api/auth/login", "/api/auth/signup", "/api/auth/logout"]);
+const PUBLIC_API = new Set(["/api/auth/login", "/api/auth/signup", "/api/auth/logout", "/api/cron/durable"]);
 
 function stripTrailingSlash(pathname: string): string {
   return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;

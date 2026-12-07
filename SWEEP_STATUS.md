@@ -76,6 +76,79 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done · ❌ blocked (add a no
 | V.5 | Browser check: list, detail, backtest, light/dark, 380 px | ✅ | Agent F. ≤560 px: long/short tables (stats, plan, baselines, costs, period/trend, trades) become stacked rows: label on its own line, values in a 2- or 3-column grid with small labels. By-year and per-stock tables wrap headers. ≤480 px list keeps stock, status, L/S step dots, backtest. Chart: price pane 320 px on phones, all line labels in one right-edge column that pushes overlaps apart, only nearest pools labelled on phones. `InfoTip` got an opt-in `floating` prop (portal, fixed, viewport-clamped, opens on tap); default unchanged for other tabs. Shots `sweep-shots/*-v2.png`: 0 px page overflow and 0 table overflow at 380 and 1200, light and dark. |
 | V.6 | Text review against ASD-STE100 | ✅ | Agent F. UI strings in `SweepSetups.tsx` + `sweep/*` rewritten; one plain explanation per term in `sweep/terms.ts` (pool, floor, ceiling, sweep, displacement, hold, momentum, ATR, MACD, R, 1R, profit factor, largest drop, exits, basis point, in/out of sample, a-year growth). "Sweep floor/ceiling" tiles → "Floor"/"Ceiling". Server strings (snapshot/report/service/portfolio/data) not edited: rewrites listed in Agent F's report for routing. |
 
+## Research R1 — 2026 rotation test (no stops, 5 slots)
+
+Asked by Raj on 2026-12-07. Research only (scripts in `research/trading-backtests/sweep-rotation/`, not deployed). Lead rules: Jan 2–Dec 4 2026, long only, $100k, 5 equal slots (20% of current equity), next-open entry, no stop/no target, hold until rotated out, mark open holdings at the Dec 4 close. Signal types: (A) displacement (step 2), (B) full 4-of-4 signal. Rotation when 5 slots are full: (1) swap the worst holding only if it is below its entry; (2) always swap the worst holding. Baselines: QQQ, SPY, equal-weight Markets stocks in 2026, original strategy with stops in 2026.
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| R1.1 | Signal lists 2026 (A and B) from the engine | ✅ | 64 A, 23 B. Engine scan suppresses events while a trade is open, so trySetup is replicated in the script; it matches all 19,980 engine long setups and all 2026 engine trades. |
+| R1.2 | Rotation simulator + 4 runs + baselines | ✅ | A1 +13.4%, A2 −6.0%, B1 +3.3%, B2 +6.8%; SPY +7.4%, QQQ +7.1%, equal-weight +10.1%, original with stops −0.6% long / +3.1% long+short. |
+| R1.3 | Report: equity, return, max drop, trades, rotations, holdings now | ✅ | `research/trading-backtests/sweep-rotation/RESULTS.md` + CSVs. Max drawdowns 41–52% (all troughs Nov 20); A1 is mostly HPE + ASX. |
+
+## Research R2 — exits for falling markets on A1 and B2
+
+Asked by Raj on 2026-12-07. Same rules as R1, plus one exit. (a) Trailing stop: if a close is more than 20% below the highest close since entry, sell at the next open (also test 15% and 25%). (b) Market filter: if QQQ closes below its 50-day average, sell everything at the next open and take no new buys. When QQQ closes back above, take buys again: (b-new) only new signals; (b-rebuy) buy back the stocks that were sold, at the next open (also test 100-day). (c) Both (a 20%) and (b-rebuy) together.
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| R2.1 | Trailing stop runs (15/20/25%) on A1 and B2 | ✅ | 20%: A1 +48.7%, B2 +21.3% (drawdown ~41% → 22–24%). Setting-sensitive: A1 +47/+49/+17%, B2 −7/+21/+22% at 15/20/25%. |
+| R2.2 | QQQ filter runs (50/100-day, new / rebuy) on A1 and B2 | ✅ | All lose (−15% to −43%): skipped the Feb–Mar entries and whipsawed 13× (50d) / 7–8× (100d); all cash from Oct 30. |
+| R2.3 | Combined run + report | ✅ | Trail 20% + QQQ 50 rebuy: A1 −23.8%, B2 −23.1%. Report: `research/trading-backtests/sweep-rotation/RESULTS.md` (R2 section). Exits picked after seeing 2026; needs 2016–2025 check. |
+
+## Research R3 — durable earners only (20 stocks)
+
+Asked by Raj on 2026-12-07. Universe = the 20 "Durable earner" stocks from `reports/earners-vs-borrowers-v2-2026-11-19.json`: MSFT META AAPL NVDA AVGO AMD ARM QCOM CDNS CSCO AMAT LRCX ANET MPWR TER TEL TT CMI EME PWR. Runs: A1 and B2 with a 20% trailing stop, 2026 (also no-stop base and 15/25% for context). Baselines: equal weight of the 20, QQQ, SPY. Output: `RESULTS-R3.md`. Note: the tier is from Nov 2026 data, so it carries some hindsight.
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| R3.1 | Signals 2026 on the 20 + runs + baselines | ✅ | Only 12 A / 5 B signals (9 of 20 stocks). Trail 20%: A1 +30.5% (DD 20%), B2 +32.7% (DD 13%), avg 39–53% invested; no exit: +3.1% / +8.5%. EW 20 +16.8%, QQQ +7.1%, SPY +7.4%. ARM's +146–161% exit is nearly all the gain. `RESULTS-R3.md`. |
+
+## Research R4 — improve A1 + 20% trailing stop (deep dive)
+
+Asked by Raj on 2026-12-07. Fixed list of ideas, every result reported, each change checked out of sample (first half vs second half of 2026, and 2021–2025 with the hindsight caveat). Both universes (all stocks and the 20 durable earners). Output: `RESULTS-R4.md`.
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| R4.1 | Idea list + test harness | ✅ | 13 ideas + neighbours fixed in `r4.ts` before running; earnings idea skipped (no free earnings history). `r4-events.ts` builds A events 2021–2026 (2026 matches R2 64/64); baseline reproduced ($148,711, DD 24.4%). |
+| R4.2 | Runs + robustness checks | ✅ | 12 of 13 fail out of sample (H1/H2 + 2021–2025, both universes). Only S2 volatility-scaled sizing passes: U-all Sharpe better in 6/7 slices, 2026 +66% / DD 16%; neutral on durable (4-3), worse in strong years. Random test: baseline 2026 at the 96th percentile, but at the 40th–55th in 2022/2024/2025. |
+| R4.3 | Recommendation | ✅ | `RESULTS-R4.md`. Nothing strongly robust; S2 is a risk reducer, not a return booster (optional). Signal edge over random entries is inconsistent across years. |
+
+## Research R5 — results by cash-flow type, 2021–2026
+
+Asked by Raj on 2026-12-07. Groups = `tier` in `reports/earners-vs-borrowers-v2-2026-11-19.json` (Durable earner 20, Earner leveraged 16, Earner peak-cycle 10, Stretched 7, Borrower debt-funded 5, Borrower pre-profit 13, Special 13, Not screened 10). Per group and per year (fresh $100k each year): (S0) equal-weight buy and hold; (S1) hold every stock with a 20% trailing stop and buy back on a new 20-day closing high (no signal); (S2) A1 + 20% trail; (S3) B2 + 20% trail; (S4) the same rotation with random entries (median of 200 runs). Output: `RESULTS-R5.md`. Caveat: tiers use Nov 2026 data (hindsight); groups of 5–7 stocks are noisy.
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| R5.1 | Runs per group × year | ✅ | `r5-events.ts` (A+B events 2021–2026; 2026 matches 87/87) + `r5.ts`, 8 groups × 6 years × S0–S4 (200 random runs each). TCEHY dropped. |
+| R5.2 | Summary + observations | ✅ | `RESULTS-R5.md`. Buy and hold has the best average return in every group. The signal beats random only in Durable earners (S2 32%/yr, DD 23%, 80th pct vs random; S0 34%/yr, DD 34%); other groups 41st–67th pct = no edge. Trail-only S1 costs return everywhere. |
+| R6 | Continuous account 2021–2026, A1 + trail 20%, 20 Durable earners | ✅ | `RESULTS-R6.md` (`r6.ts`). $100k → $706.8k (CAGR 39.2%, DD 26.1%, Sharpe 1.39) vs buy and hold of the 20 $459.6k (29.4%, DD 36.8%, 0.98), QQQ $219k. Random entries: 99.6th pct (end value). Without ARM/TER/ANET still ~$506k. Hindsight: the 20 are today's Nov-2026 picks. |
+
+## Research R7 — walk-forward test of "A1 + 20% trail on durable earners", from 2026
+
+Asked by Raj on 2026-12-07. Goal: prove the rules fit without hindsight. (1) Durable-earner list rebuilt point-in-time from cash-flow reports public at the start of each test year (all map stocks screened). (2) A small settings grid declared in advance, chosen each quarter on the prior 3 years only (Sharpe), frozen, then traded on the next quarter. Continuous account. Main test: 2026 (4 quarters). Extra test years with the same method: 2024, 2025. Compared with the frozen R6 rules, buy and hold of the point-in-time list, QQQ, SPY. Output: `RESULTS-R7.md`.
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| R7.1 | Point-in-time durable list per test year | ✅ | `r7-fetch.ts` + `r7-universe.ts`: app's `screenCompany` on EDGAR facts filed before Jan 1 (real filing dates). Reproduces today's 20 exactly. 2024: 20, 2025: 19, 2026: 21 stocks; 4–5 differ from today's 20 each year (ARM, AVGO, AMD, PWR not durable on Jan 1 2026). |
+| R7.2 | Walk-forward runs (2026 main; 2024, 2025 extra) | ✅ | `r7.ts`, 36-setting grid, chosen quarterly on the prior 3 years. Signal A chosen 11/12 quarters; trail/slots/rotation change almost every quarter (flat grid). 2026: −4.5% (DD 14%) vs BH point-in-time +6.6% (DD 32%), QQQ +7.1%. 2024→2026: +121% (DD 24%, Sharpe 1.25) vs BH +115% (DD 32%, 0.95), QQQ +65%. |
+| R7.3 | Report + verdict | ✅ | `RESULTS-R7.md`. Without hindsight, 2026 lost to buy and hold and QQQ (61st pct vs random); 2024–2026 ≈ buy-and-hold return with lower drawdown (98th pct). Hindsight (today's list) was worth ~35 pts in 2026, ~57 pts over 2024–2026; nearly all from the stock list, not the settings. |
+| R8 | Forward test of fixes (idle-cash core, top-5 strength, training window) | ✅ | `RESULTS-R8.md` (`r8.ts`). F1 (frozen rule + idle cash in an equal-weight core of the PIT list) fixes the 2026 cash drag: 2026 +8.6% (BH +6.6%, QQQ +7.1%); 2024–2026 +179% DD 29% Sharpe 1.33 vs BH +115% DD 32% 0.95. Top-5 strength (F3/F4) rejected (DD 49–53%). Training window 1/3/5 yrs changes nothing reliable. Recommend paper-trading F1. |
+| R9 | Profit withdrawal on F1 (2024–2026 continuous) | ✅ | `RESULTS-R9.md` (`r9.ts`). Compound $279k (worst $ loss $59k); withdraw yearly $229k total ($93k banked, worst $ loss $30k, wealth DD 21%); quarterly/monthly worse ($203–209k, accounts end < $100k). Refill never triggered. |
+| R10 | F1 with $10k, fractional vs whole shares | ✅ | `RESULTS-R10.md` (`r10.ts`). Fractional = exactly 1/10 of R9 (verified). Whole shares: compound $27,567 vs $27,932 (−1.3%), yearly withdrawal $22,656 vs $22,862 (−0.9%); 0 signals skipped; core holds 7–9% cash because small per-stock targets buy 0 shares. |
+
+## Build B1 — "Durable rotation" paper bot (rule F1) + tab view
+
+Asked by Raj on 2026-12-07. Alpaca paper account **PA3F7LBCR** ($10,000, empty; same keys as the app/Trade Desk → no manual trades there). Rule F1 with yearly profit-taking above $10,000 (R9/R10). Runs as a Vercel Cron job once a day after the close; orders fill at the next open. Modes: `off` / `dry-run` (code default) / `paper`. **Raj: deploy directly in `paper` mode (no test-mode day).** 2026-12-07: lead set Vercel production env `CRON_SECRET` (random, not stored anywhere else), `DURABLE_BOT_MODE=paper`, `DURABLE_ALPACA_ACCOUNT=PA3F7LBCR`. Prod Alpaca keys are "Sensitive" and cannot be read back, so the bot checks the account number on every run and refuses to trade on a mismatch. Lead decisions: decisions on the close, market day orders queued for the next open, fractional shares, today's 20 durable earners in a config file with a review date (Feb–Mar each year), state in the KV store, idempotent per session.
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| B1.1 | Port the A-signal event generator to `src/lib/durable/` + parity with `data/events-ab-2021-2026.json` | ✅ | `src/lib/durable/events.ts` (every bar checked as a sweep, earliest sweep wins per displacement bar; shares `prepareSweep`/`displacementCheck` with the engine). All 115 A events of today's 20 stocks 2021–2026 match bit for bit (fixture `tests/fixtures/durable-*.json*`). A signal on the last bar is kept with the next trading day as entry. |
+| B1.2 | Pure F1 strategy step (state in → orders out) + parity with R10 Q1 ($22,862) | ✅ | `strategy.ts`: `planSession` (close step → open step → one net order per stock), `applyFills`, `simulate`. PIT lists 2024-01-02 → 2026-12-04, $10k: Q1 **$22,862.24** (account $13,586.01 + banked $9,276.24) and Q0 **$27,931.78**, to the cent. `config.ts`: today's 20, `listReviewDue` 2027-02-15. |
+| B1.3 | Alpaca execution + KV state + cron route (auth, holidays, idempotent, modes) | ✅ | `alpacaExec.ts`, `run.ts`, `service.ts`, `cronAuth.ts`; `GET /api/cron/durable` (Bearer CRON_SECRET, public in `proxy.ts`), `GET /api/durable` (admin); `vercel.json` cron `30 22 * * 1-5`. Guards: paper URL only, account number = `DURABLE_ALPACA_ACCOUNT` (missing → refuse), persistent KV only, KV lock, sell ≤ bot and account shares, client ids `dr-<session>-<sym>-<side>`. Fills read back on the next run (open order → wait). Separate KV records per mode. |
+| B1.4 | "Durable rotation" view in the Sweep Setups tab | ✅ | `src/components/sweep/DurableView.tsx`, admin-only switch "Stocks / Durable rotation" in the tab head. Mode, account number + check, account, banked, positions with stop, orders, signals, list holding, list + review date, run history. Not checked in a browser yet. |
+| B1.5 | Tests, build, dry-run on real data | ✅ | `tests/durable.test.ts` (16 tests). 260/260 pass, tsc clean, eslint clean on src/tests, build passes (`tsconfig` now excludes the git-ignored `research/`). Local dry run for Dec 4, 2026: no signals; 20 core buys of $500.00 each for the Dec 7 open; nothing sent. |
+
 ## Open questions for Raj (from the spec)
 
 Universe beyond the map · paid data for delisted symbols · paper broker link · alert channel · account size and caps · skip setups across earnings · paper-trade shorts or log only · where the daily run lives.
@@ -98,3 +171,7 @@ Universe beyond the map · paid data for delisted symbols · paper broker link �
 - 2026-12-07 — Agent F done (V.5, V.6): phone layout (stacked long/short tables, list columns trimmed under 480 px, taller chart with non-overlapping labels, floating InfoTip that no scroll box clips) and ASD-STE100 pass on all UI strings. tsc and eslint clean on the UI files. Server-side strings that need STE rewrites go to the lead for routing.
 - 2026-12-07 — Agent E done (V.1–V.4 + code review). MSFT parity, the walkthroughs and the Dec 4 state are confirmed by a separate Python rewrite of the spec and by live `getSweepSymbol("MSFT")`. A look-ahead check on every cut date (MSFT 2,250 cuts; NVDA, TSLA, AMD, PLTR, SMCI every 2nd bar) finds 0 differences in trades, exits or SIGNAL states. **1 bug fixed:** `loadSweepBars` checked the bars but then returned the uncut bars, so the history cut from B.3 never reached the engine (`data.ts`). The fix returns `res.bars`. Regression test added in `tests/sweepData.test.ts`. List/pooled cache keys bumped to v4. New pooled numbers (costs ×1): long 288 trades, avg +0.08 R, CI +0.01 to +0.15, random entry +0.085 (49th pct). Short 290 trades, avg −0.07 R. Portfolio $100,000 → $101,804. Verdict unchanged: no edge. 91 symbols run; CBRS and SPCX have too little history, and TCEHY has no data. 243/243 tests pass. tsc clean, build passes.
 - 2026-12-07 — Agent E follow-ups. (1) The lead's ASD-STE100 rewrites are in the server strings (`snapshot.ts`, `report.ts`, `portfolio.ts`, `service.ts`, `data.ts`). The step 3 title is now "Hold". The step-0 headline is not changed. The tests that check these strings are updated. (2) A failed Alpaca batch no longer breaks the whole list. Only that batch's symbols become DATA_ERROR ("The price data did not load. Try again later."). Nothing is cached for them. A list or pooled result with such a failure is cached for 2 minutes only (`loadFailures`, `DEGRADED_TTL_MS`). If every symbol fails, the error is thrown as before (500). There is a test with a stub provider that fails one batch. List/pooled cache keys are now v5. 244/244 tests pass. tsc is clean, the build passes, and MSFT parity is unchanged.
+- 2026-12-07 — R8 done: F1 (frozen A1 + 20% trail, idle cash in PIT-list core) recommended for paper trading; expected +9% to +50%/yr, max DD 12–34%. Momentum top-5 and re-tuning rejected. See `research/trading-backtests/sweep-rotation/RESULTS-R8.md`.
+- 2026-12-07 — R9 done: yearly profit withdrawal on F1 keeps $93k safe, halves the worst $ loss ($59k → $30k) for ~$50k less end wealth; quarterly/monthly withdrawals only cost more. See `research/trading-backtests/sweep-rotation/RESULTS-R9.md`.
+- 2026-12-07 — R10 done: whole shares cost ~1% of end wealth at $10k (no skipped signals; core cash drag 7–9%). Fractional (Alpaca $1 min) is the cleaner way to run F1.
+- 2026-12-07 — B1 built (not committed, not deployed). Events and F1 parity exact. Paper mode ready for first deploy; env: CRON_SECRET, DURABLE_BOT_MODE=paper, DURABLE_ALPACA_ACCOUNT=PA3F7LBCR.

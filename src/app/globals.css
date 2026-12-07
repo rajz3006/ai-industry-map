@@ -5915,3 +5915,42 @@ rect.sweep-down {
     max-width: 96px;
   }
 }
+
+/* Sweep Setups → "Durable rotation" (admin only) */
+.durable-switch {
+  margin: 4px 0 12px;
+}
+.durable-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0 0 12px;
+}
+.durable-bad {
+  color: var(--risk);
+}
+.durable-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.durable-core {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.durable-chip {
+  font: 500 12px "DM Mono", monospace;
+  border: 1px solid var(--border-input);
+  border-radius: 3px;
+  padding: 3px 7px;
+  background: var(--panel);
+  white-space: nowrap;
+}
+.durable-table td,
+.durable-table th {
+  white-space: nowrap;
+}

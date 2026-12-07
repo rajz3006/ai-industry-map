@@ -3,7 +3,7 @@
 // live-trading base URL from app code — ALPACA_TRADING_BASE_URL defaults to the paper endpoint
 // specifically so a misconfigured env var fails closed into paper, not live.
 
-import { AlpacaError, getAlpacaCreds } from "./alpaca";
+import { AlpacaError, getAlpacaCreds } from "./alpaca.ts";
 
 export function getAlpacaTradingBaseUrl(): string {
   return process.env.ALPACA_TRADING_BASE_URL?.trim() || "https://paper-api.alpaca.markets";
