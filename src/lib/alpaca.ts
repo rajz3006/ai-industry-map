@@ -52,7 +52,9 @@ export interface AlpacaBar {
  */
 export async function alpacaGetMultiBars(
   symbols: string[],
-  params: Record<string, string | number>
+  params: Record<string, string | number>,
+  /** Optional overrides: `feed` (default alpacaDataFeed()) and `maxPages` (default 20). */
+  opts: { feed?: "iex" | "sip"; maxPages?: number } = {}
 ): Promise<Record<string, AlpacaBar[]>> {
   const creds = getAlpacaCreds();
   if (!creds) {
@@ -61,11 +63,11 @@ export async function alpacaGetMultiBars(
   const qs = new URLSearchParams({
     ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
     symbols: symbols.join(","),
-    feed: alpacaDataFeed(),
+    feed: opts.feed ?? alpacaDataFeed(),
   });
   const bySymbol: Record<string, AlpacaBar[]> = {};
   let pageToken: string | undefined;
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; page < (opts.maxPages ?? 20); page++) {
     if (pageToken) qs.set("page_token", pageToken);
     const res = await fetch(`${BASE_URL}/v2/stocks/bars?${qs.toString()}`, {
       headers: { "APCA-API-KEY-ID": creds.key, "APCA-API-SECRET-KEY": creds.secret },

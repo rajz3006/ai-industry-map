@@ -55,6 +55,13 @@ export const TAB_DEFS: readonly TabDef[] = [
     defaults: { user: false, member: true },
   },
   {
+    key: "sweep",
+    label: "Sweep Setups",
+    description: "Daily scan for the sweep strategy: which stocks have a setup ready, with each stock's backtest.",
+    grantable: true,
+    defaults: { user: false, member: true },
+  },
+  {
     key: "closing",
     label: "Stock Picker",
     description: "End-of-day stock picker with entry, target and stop levels.",

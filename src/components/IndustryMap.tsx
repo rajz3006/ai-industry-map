@@ -25,13 +25,14 @@ import OpportunitiesScreener from "./OpportunitiesScreener";
 import ClosingBell from "./ClosingBell";
 import TradeDesk from "./TradeDesk";
 import FastRotationBacktest from "./FastRotationBacktest";
+import SweepSetups from "./SweepSetups";
 import EarningsCalendar from "./EarningsCalendar";
 import CatalystRadar from "./CatalystRadar";
 import StockEvaluator from "./StockEvaluator";
 import StockDetail from "./StockDetail";
 import AlertsPanel from "./AlertsPanel";
 
-type View = "network" | "loops" | "risks" | "markets" | "movers" | "opportunities" | "closing" | "evaluator" | "trading" | "backtest" | "calendar" | "catalyst";
+type View = "network" | "loops" | "risks" | "markets" | "movers" | "opportunities" | "closing" | "evaluator" | "trading" | "backtest" | "sweep" | "calendar" | "catalyst";
 
 // "Who pays whom" and "What breaks first" live under one "AI Overview" top-level tab as
 // sub-tabs, rather than each taking a top-level slot next to Markets/Movers/Calendar.
@@ -56,6 +57,7 @@ const TABS: TabDef[] = [
   { kind: "single", view: "evaluator", label: "Evaluator" },
   { kind: "single", view: "trading", label: "Trade Desk" },
   { kind: "single", view: "backtest", label: "Fast Rotation" },
+  { kind: "single", view: "sweep", label: "Sweep Setups" },
   { kind: "single", view: "calendar", label: "Earnings calendar" },
   { kind: "single", view: "catalyst", label: "Catalyst Radar" },
 ];
@@ -469,6 +471,10 @@ function EntitledApp() {
 
       <section className={`insight ${view === "backtest" ? "active" : ""}`}>
         {view === "backtest" && <FastRotationBacktest />}
+      </section>
+
+      <section className={`insight ${view === "sweep" ? "active" : ""}`}>
+        {view === "sweep" && <SweepSetups />}
       </section>
 
       <section className={`insight ${view === "calendar" ? "active" : ""}`}>

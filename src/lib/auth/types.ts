@@ -11,6 +11,7 @@ export type TabKey =
   | "calendar"
   | "opportunities"
   | "catalyst"
+  | "sweep"
   | "closing"
   | "evaluator"
   | "backtest"

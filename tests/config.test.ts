@@ -45,12 +45,12 @@ const invalid = (pattern: RegExp) => (err: unknown) => {
 test("tabs: definitions match the contract table", () => {
   assert.deepEqual(TAB_KEYS, [
     "network", "overview", "markets", "movers", "calendar",
-    "opportunities", "catalyst", "closing", "evaluator", "backtest", "trading",
+    "opportunities", "catalyst", "sweep", "closing", "evaluator", "backtest", "trading",
   ]);
   assert.deepEqual(GRANTABLE_TAB_KEYS, TAB_KEYS.filter((k) => k !== "trading"));
   assert.ok(TAB_DEFS.every((t) => t.label && t.description));
   assert.deepEqual(DEFAULT_CONFIG.tabMatrix.user, ["network", "overview", "markets", "movers", "calendar"]);
-  assert.deepEqual(DEFAULT_CONFIG.tabMatrix.member, ["network", "overview", "markets", "movers", "calendar", "opportunities", "catalyst"]);
+  assert.deepEqual(DEFAULT_CONFIG.tabMatrix.member, ["network", "overview", "markets", "movers", "calendar", "opportunities", "catalyst", "sweep"]);
   assert.equal(DEFAULT_CONFIG.signupMode, "open");
   assert.equal(DEFAULT_CONFIG.quoteRefreshMs, 300_000);
   assert.deepEqual(REFRESH_OPTIONS_MS, [60_000, 300_000, 900_000, 1_800_000, 3_600_000]);
