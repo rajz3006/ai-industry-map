@@ -149,6 +149,8 @@ Asked by Raj on 2026-12-07. Alpaca paper account **PA3F7LBCR** ($10,000, empty; 
 | B1.4 | "Durable rotation" view in the Sweep Setups tab | ✅ | `src/components/sweep/DurableView.tsx`, admin-only switch "Stocks / Durable rotation" in the tab head. Mode, account number + check, account, banked, positions with stop, orders, signals, list holding, list + review date, run history. Not checked in a browser yet. |
 | B1.5 | Tests, build, dry-run on real data | ✅ | `tests/durable.test.ts` (16 tests). 260/260 pass, tsc clean, eslint clean on src/tests, build passes (`tsconfig` now excludes the git-ignored `research/`). Local dry run for Dec 4, 2026: no signals; 20 core buys of $500.00 each for the Dec 7 open; nothing sent. |
 
+**Deployed 2026-12-07 23:02 UTC** — commit `ca0c8d0` (pushed), `vercel deploy --prod` → aiprobe.vannmex.com. 260/260 tests, clean build. Live checks: `/api/cron/durable` 401 without/with a wrong bearer; `/api/durable` 401 anonymous; `vercel crons ls` shows `/api/cron/durable  30 22 * * 1-5`. The Dec 7 run time had passed at deploy; first scheduled run = Tue Dec 8 after the close (orders fill Wed Dec 9 open) unless Raj presses "Run" in Vercel → Settings → Cron Jobs.
+
 ## Open questions for Raj (from the spec)
 
 Universe beyond the map · paid data for delisted symbols · paper broker link · alert channel · account size and caps · skip setups across earnings · paper-trade shorts or log only · where the daily run lives.
