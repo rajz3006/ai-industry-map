@@ -1,0 +1,156 @@
+{
+ "P0 compound": {
+  "accountEnd": 279317.8,
+  "banked": 0,
+  "total": 279317.8,
+  "ret": 179.32,
+  "ddAccount": {
+   "pct": 29.31,
+   "usd": 58900.04
+  },
+  "ddTotal": {
+   "pct": 29.31,
+   "usd": 58900.04
+  },
+  "junePeak": {
+   "peakDate": "2026-06-30",
+   "peak": 322788.69,
+   "troughDate": "2026-11-20",
+   "trough": 263888.64,
+   "loss": -58900.04,
+   "bankAtTrough": 0
+  }
+ },
+ "P1 yearly": {
+  "accountEnd": 135860.06,
+  "banked": 92762.38,
+  "total": 228622.44,
+  "ret": 128.62,
+  "ddAccount": {
+   "pct": 27.37,
+   "usd": 29724.75
+  },
+  "ddTotal": {
+   "pct": 21.02,
+   "usd": 29724.75
+  },
+  "junePeak": {
+   "peakDate": "2026-06-30",
+   "peak": 249765.72,
+   "troughDate": "2026-11-20",
+   "trough": 221117.67,
+   "loss": -28648.04,
+   "bankAtTrough": 92762.38
+  }
+ },
+ "P2 quarterly": {
+  "accountEnd": 91470.88,
+  "banked": 117966.44,
+  "total": 209437.32,
+  "ret": 109.44,
+  "ddAccount": {
+   "pct": 28.38,
+   "usd": 30842.85
+  },
+  "ddTotal": {
+   "pct": 22.12,
+   "usd": 30842.85
+  },
+  "junePeak": {
+   "peakDate": "2026-06-03",
+   "peak": 220352.97,
+   "troughDate": "2026-11-20",
+   "trough": 205649.58,
+   "loss": -14703.4,
+   "bankAtTrough": 117966.44
+  }
+ },
+ "P3 monthly": {
+  "accountEnd": 90230.14,
+  "banked": 112826.58,
+  "total": 203056.72,
+  "ret": 103.06,
+  "ddAccount": {
+   "pct": 28.19,
+   "usd": 29844.75
+  },
+  "ddTotal": {
+   "pct": 21.57,
+   "usd": 29844.75
+  },
+  "junePeak": {
+   "peakDate": "2026-06-03",
+   "peak": 214205.83,
+   "troughDate": "2026-11-20",
+   "trough": 197926.23,
+   "loss": -16279.6,
+   "bankAtTrough": 112826.58
+  }
+ },
+ "P4 yearly + refill": {
+  "accountEnd": 135860.06,
+  "banked": 92762.38,
+  "total": 228622.44,
+  "ret": 128.62,
+  "ddAccount": {
+   "pct": 27.37,
+   "usd": 29724.75
+  },
+  "ddTotal": {
+   "pct": 21.02,
+   "usd": 29724.75
+  },
+  "junePeak": {
+   "peakDate": "2026-06-30",
+   "peak": 249765.72,
+   "troughDate": "2026-11-20",
+   "trough": 221117.67,
+   "loss": -28648.04,
+   "bankAtTrough": 92762.38
+  }
+ },
+ "BH compound": {
+  "accountEnd": 214649.61,
+  "banked": 0,
+  "total": 214649.61,
+  "ret": 114.65,
+  "ddAccount": {
+   "pct": 31.98,
+   "usd": 91697.6
+  },
+  "ddTotal": {
+   "pct": 31.98,
+   "usd": 91697.6
+  },
+  "junePeak": {
+   "peakDate": "2026-06-22",
+   "peak": 286701.96,
+   "troughDate": "2026-11-20",
+   "trough": 195004.36,
+   "loss": -91697.6,
+   "bankAtTrough": 0
+  }
+ },
+ "BH yearly": {
+  "accountEnd": 109930.22,
+  "banked": 80823.17,
+  "total": 190753.39,
+  "ret": 90.75,
+  "ddAccount": {
+   "pct": 31.98,
+   "usd": 46961.82
+  },
+  "ddTotal": {
+   "pct": 23.45,
+   "usd": 46961.82
+  },
+  "junePeak": {
+   "peakDate": "2026-06-22",
+   "peak": 227654.14,
+   "troughDate": "2026-11-20",
+   "trough": 180692.31,
+   "loss": -46961.82,
+   "bankAtTrough": 80823.17
+  }
+ }
+}
